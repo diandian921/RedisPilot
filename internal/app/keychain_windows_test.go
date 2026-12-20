@@ -4,6 +4,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
@@ -32,13 +33,31 @@ func TestWindowsCredentialManager(t *testing.T) {
 func TestWindowsPrivateState(t *testing.T) {
 	u, err := user.Current()
 	check(t, err)
-	root := t.TempDir()
-	// Restrict just this freshly created test directory. Children inherit.
-	data, err := exec.Command("icacls", root, "/inheritance:r", "/grant:r", "*"+u.Uid+":(OI)(CI)F").CombinedOutput()
-	if err != nil {
-		t.Fatal(string(data), err)
+	dir := filepath.Join(t.TempDir(), "private state")
+	check(t, os.Mkdir(dir, 0700))
+	// Elevated runners can assign Administrators as the default owner.
+	// Prepare an explicitly user-owned fixture without changing the runner
+	// token, shared directories, or the application's ACL requirements.
+	setACL := func(path string, args ...string) {
+		t.Helper()
+		data, err := exec.Command("icacls", append([]string{path}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("prepare test ACL: %s: %v", data, err)
+		}
 	}
-	dir := filepath.Join(root, "private state")
+	sid := "*" + u.Uid
+	setACL(dir, "/inheritance:r", "/grant:r", sid+":(OI)(CI)F")
+	setACL(dir, "/setowner", sid)
+	file := filepath.Join(dir, "redispilot.db")
+	check(t, os.WriteFile(file, nil, 0600))
+	setACL(file, "/setowner", sid)
+	// A shared read grant must still prevent opening the database.
+	setACL(file, "/grant", "*S-1-1-0:R")
+	if db, err := openStore(dir); err == nil {
+		db.Close()
+		t.Fatal("accepted a shared database")
+	}
+	setACL(file, "/remove:g", "*S-1-1-0")
 	db, e := openStore(dir)
 	check(t, e)
 	defer db.Close()
