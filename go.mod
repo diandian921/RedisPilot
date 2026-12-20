@@ -7,7 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/BurntSushi/toml v1.5.0
 	github.com/google/uuid v1.6.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.21.0
 	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/sys v0.46.0
