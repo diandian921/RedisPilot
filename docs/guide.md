@@ -1,6 +1,6 @@
 # RedisPilot 使用手册
 
-[中文首页](../README.md) · [English](../README.en.md) · [测试与打包](verification.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [测试与打包](verification.md)
 
 本页命令以源码根目录为工作目录。已解压本地候选包时，将 `bin/redispilot` 换为 `./redispilot`，跳过构建与源码测试。部署脚本仅在源码仓库提供。
 

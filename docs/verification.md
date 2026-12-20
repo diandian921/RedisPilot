@@ -1,6 +1,6 @@
 # 测试与打包
 
-[中文首页](../README.md) · [English](../README.en.md) · [兼容矩阵](../CANDIDATE.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [兼容矩阵](../CANDIDATE.md)
 
 ## 开发测试
 

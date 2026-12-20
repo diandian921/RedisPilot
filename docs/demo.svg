@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 208" width="960" height="208" role="img" aria-labelledby="title summary">
+<title id="title">RedisPilot · sh examples/compare.sh</title>
+<desc id="summary">DB 0 has no expiry. DB 1 has 299231 milliseconds left. Each hash has two fields.</desc>
+<style>
+text {font: 18px 'SFMono-Regular',Consolas,'Liberation Mono',monospace; fill:#ecf1f8}
+.top {font-size:15px;fill:#bfcbd8}
+@media (prefers-reduced-motion:no-preference) {
+  .first {animation: reveal .24s .5s both}
+  .second {animation: reveal .24s 1s both}
+  @keyframes reveal {from {opacity:0} to {opacity:1}}
+}
+</style>
+<rect width="960" height="208" rx="14" fill="#10161f"/>
+<circle cx="25" cy="22" r="6" fill="#ff635d"/><circle cx="46" cy="22" r="6" fill="#eeba55"/><circle cx="67" cy="22" r="6" fill="#6ccea3"/>
+<text class="top" x="480" y="28" text-anchor="middle">RedisPilot  /  demo:profile</text>
+<path d="M0 44H960" stroke="#283341"/>
+<text x="24" y="84"><tspan fill="#ff736c">$ </tspan>sh examples/compare.sh</text>
+<text class="first" x="24" y="129"><tspan fill="#8ac6ff">blue (DB 0)</tspan><tspan x="184">{"type":"hash","length":2,"ttl_ms":<tspan fill="#ffd184">-1</tspan>,"truncated":false}</tspan></text>
+<text class="second" x="24" y="168"><tspan fill="#7dddc1">green (DB 1)</tspan><tspan x="184">{"type":"hash","length":2,"ttl_ms":<tspan fill="#ffd184">299231</tspan>,"truncated":false}</tspan></text>
+</svg>

@@ -1,38 +1,53 @@
 ![RedisPilot](docs/cover.png)
 
 <p align="center">
-  <strong>简体中文</strong> · <a href="README.en.md">English</a>
-  &nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="QUICKSTART.md">快速开始</a> · <a href="docs/guide.md">使用手册</a> · <a href="CANDIDATE.md">兼容性</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+  &nbsp; | &nbsp; <a href="#installation">Installation</a> · <a href="#quickstart">Quickstart</a> · <a href="docs/guide.md">User guide (中文)</a>
+</p>
+<p align="center">
+  <a href="CANDIDATE.md"><code>v1.0.0-rc.6</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
 </p>
 
-**用 Codex 或 Claude Code 排查多套 Redis，默认只读。** 给每个连接固定一个别名、DB 和键前缀。客户端按别名查询，Redis 凭据留在服务端。你也可以直接使用 Go 命令行工具。
+# RedisPilot
 
-> 对比 `blue` 和 `green` 里的 `demo:profile`。两边的键都存在吗？哪边设置了过期时间？只查元数据。
+**One MCP server for multiple Redis instances. Query them by name from Codex or Claude Code.**
 
-| 连接 | DB | 类型 | Hash 字段数 | 剩余时间 |
-| --- | ---: | --- | ---: | --- |
-| `blue` | 0 | Hash | 2 | 无过期时间 |
-| `green` | 1 | Hash | 2 | 约 5 分钟 |
+The same key, `demo:profile`, might exist in both development and staging. Give each connection a name, a fixed database and a literal key prefix. Then ask your agent to “check `demo:profile` on staging” without pasting a connection string or password into chat.
 
-两次 `inspect` 就能看出差异，全程无需读取字段值。`ttl_ms=-1` 表示当前没有过期时间。若返回 `type=none`，只能确定检查时键不存在。
+- **Manage connections.** Register and test targets with the CLI. Give separate names to different servers or databases on the same server.
+- **Debug a cache.** Check a key’s type, length and remaining TTL, find keys by prefix or read one Hash field.
+- **Control access.** Write, delete and connection management tools are off by default. A shared HTTP server can also limit the connections and operations available to each client.
+- **Guide your agent.** An optional Skill helps it confirm the target and inspect metadata before deciding whether it needs a value. The CLI also works on its own.
 
-## 跑一次对比
+## Installation
 
-在 macOS 或 Linux 上准备 Go、`redis-server` 和 `redis-cli`。项目指定 Go 1.26.12，macOS 钥匙串需要 cgo 和本机编译工具。
+Build from [RC6 source](CANDIDATE.md). There are no published binary releases yet. On macOS or Linux, install Git and Go. The project uses the Go 1.26.12 toolchain. macOS Keychain support requires cgo and local build tools.
 
 ```sh
 git clone https://github.com/diandian921/RedisPilot.git
 cd RedisPilot
 go build -o bin/redispilot .
+```
+
+Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
+
+## Quickstart
+
+### Try a local demo
+
+With `redis-server` and `redis-cli` installed, run this command. You don't need an existing Redis connection or a model account.
+
+```sh
 sh examples/compare.sh
 ```
 
-[示例脚本](examples/compare.sh) 启动一个临时 Redis，只监听私有 Unix 套接字。它用 `redis-cli` 创建两条样例，再用只读连接检查，退出后自动清理。无需模型账号，也不会修改已有客户端配置。
+![Recorded CLI output. Both hashes have two fields. Blue has no expiry and green has about five minutes left.](docs/demo.svg)
 
-## 接入自己的 Redis
+The [demo](examples/compare.sh) starts a temporary Redis, creates `demo:profile` in DB 0 and DB 1, then calls `inspect` through two read-only connections. A `ttl_ms` of `-1` means the key has no expiry. Positive values are milliseconds remaining. When the script exits, it cleans up the instance. Neither `blue` nor `green` is added to your saved connections.
 
-**1. 登记只读连接。** 将示例地址、DB 和前缀换成获准的目标。密码通过隐藏输入交给系统凭据库。没有桌面钥匙串时可用[受控环境变量引用](docs/guide.md#cli-与凭据)。
+### Connect your Redis
+
+Replace the example address, DB, prefix and key with an approved target. This example uses TLS and a hidden password prompt backed by the system credential store. On a headless machine, use an [environment variable reference](docs/guide.md#cli-与凭据).
 
 ```sh
 bin/redispilot add -name staging -address cache.example.invalid:6379 \
@@ -40,37 +55,97 @@ bin/redispilot add -name staging -address cache.example.invalid:6379 \
 bin/redispilot inspect -name staging -key demo:profile
 ```
 
-**2. 选择客户端，预览配置。** 从源码根目录运行。将配置路径换成实际使用的位置，确认预览后在所选命令末尾追加 `-apply`。Claude Code 的项目配置请留在本地。
+`add` verifies the connection. If `inspect` returns `type=none`, the key was absent at the time of the check. To connect another target, repeat `add` with a new name and the corresponding settings.
+
+### Connect Codex or Claude Code
+
+Choose a client and preview the change. Review the path and arguments, then run the same command again with `-apply` appended.
+
+**Codex** · User configuration
 
 ```sh
-# Codex
 bin/redispilot setup -client codex -config "$HOME/.codex/config.toml"
+```
 
-# Claude Code
+**Claude Code** · Replace the path with your project’s `.mcp.json`. Keep the machine-specific entry local.
+
+```sh
 bin/redispilot setup -client claude -config /path/to/project/.mcp.json
 ```
 
-**3. 新开会话。** 可以直接问「用 RedisPilot 查看 staging 下 demo:profile 的类型和剩余 TTL，不读正文」。默认使用独立 stdio 进程。要共享连接池，同一用户的本机会话可用 [auto](docs/guide.md#同一用户的多个本地会话)，跨容器使用[带身份认证的 HTTP 服务](docs/guide.md#多客户端共用一个服务)。
+Start a new session. For Claude Code, open the project you just configured. Try this prompt.
 
-## 控制客户端能看到什么
+> Use RedisPilot to list connections and confirm the DB and prefix for staging. Check only the type and TTL of demo:profile. Skip the value.
 
-默认提供四个 MCP 工具。HTTP 的五列 `reader` 配置可以按稳定连接 ID 分配下列权限。
+Look for `staging`, DB 1 and `demo:`, followed by the key type you saw in the CLI. The TTL may have changed. For a client in a container, use an [authenticated HTTPS service](docs/guide.md#多客户端共用一个服务).
 
-| 授权级别 | `list_connections` 列出获准目标 | `inspect` 查元数据 | `read` 读值或字段 | `scan` 枚举键 |
-| --- | :---: | :---: | :---: | :---: |
-| `inspect` | ✓ | ✓ | — | — |
-| `read` | ✓ | ✓ | ✓ | — |
-| `scan` | ✓ | ✓ | ✓ | ✓ |
+## How it works
+
+```mermaid
+flowchart LR
+    A["Codex / Claude Code"] -->|MCP| B["RedisPilot"]
+    C["CLI"] --> B
+    B --> D["Resolve name<br/>Check DB, prefix and access"]
+    D --> E["Redis A · DB 0"]
+    D --> F["Redis A · DB 1"]
+    D --> G["Redis B · DB 0"]
+```
+
+By default each client starts a separate stdio process. Local sessions under one OS account can [share a connection pool](docs/guide.md#同一用户的多个本地会话) with `auto` mode. The CLI and MCP server share a registry when they use the same state directory.
+
+## MCP tools
+
+Four tools are available by default. Pass a connection name to each key lookup.
+
+| Tool | Purpose | What to expect |
+| --- | --- | --- |
+| `list_connections` | List visible names, DBs and prefixes | Does not check connectivity |
+| `inspect` | Get type, TTL, String byte length or Hash field count | Returns no values. Length does not measure memory use |
+| `read` | Page through a String or Hash, or fetch one field | May return sensitive content |
+| `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
+
+## Agent Skill
+
+The [RedisPilot Skill](skills/redispilot/SKILL.md) loads guidance on target selection, cache debugging, credentials, performance checks and change approvals as needed. The MCP server publishes the Skill by default. For a client that only loads local Skills, set `skills_root` to its skills directory before running this command.
+
+```sh
+bin/redispilot skill -out "$skills_root"
+```
+
+When using a local copy, include `-no-skill` in the `setup` command above to avoid duplicate discovery. See [Skill installation and upgrades](docs/guide.md#skill-与插件).
+
+## Access control
 
 > [!IMPORTANT]
-> 三列或四列身份可读取所有当前及未来连接。若只想让助手查看 TTL，请使用[五列授权](docs/guide.md#多客户端共用一个服务)并选 `inspect`。只读权限仍可能允许读取业务内容。
+> **Read-only access can still expose values.** For metadata alone, use a five-column HTTP `reader` entry with an `inspect` grant on specific connection IDs. Three- and four-column identities can read all current and future connections.
 
-写入、删除和连接管理默认关闭。需要修改缓存时，请先了解[单键操作与审批限制](docs/guide.md#受限写入与精确删除)。
+`read` adds value access to `inspect`. `scan` adds key enumeration to `read`. All three respect the connection’s prefix. See the [access plan](packaging/readers.example.json) and [single-key writes and deletes](docs/guide.md#受限写入与精确删除).
 
-## 继续了解
+## More examples
 
-- [Agent Skill](skills/redispilot/SKILL.md) 按需加载缓存排障、连接选择、凭据接入、性能初筛和变更审批流程。纯 MCP 也可独立使用。
-- [使用手册](docs/guide.md) 介绍分页、共享、升级和回退。[测试与打包](docs/verification.md) 列出开发测试及完整验收的额外依赖。
-- [安全反馈](SECURITY.md) · [贡献说明](CONTRIBUTING.md)
+- **Cache miss** — “Does demo:profile exist on staging? Report what you can verify. Don’t guess why it disappeared.”
+- **Field lookup** — “If demo:profile on staging is a Hash, read only tier. Distinguish a missing field from an empty string.”
+- **Compare environments** — “Compare the type and TTL of demo:profile on staging and preview. Skip both values.” Register both targets first.
 
-**v1.0.0-rc.6** · 已在 Intel Mac 与 Linux 容器验证，Windows 仅做交叉构建和静态检查。项目暂未选定许可证。
+## Documentation and roadmap
+
+[Quick start and removal](QUICKSTART.md#english-quick-start) · [User guide (中文)](docs/guide.md) · [Tests and packaging (中文)](docs/verification.md) · [Compatibility (中文)](CANDIDATE.md) · [Security reports](SECURITY.md)
+
+**Available in RC6** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
+
+**Open release decisions** — Licensing, patch contributions and binary distribution. There is no scheduled release date.
+
+## Development and contributions
+
+With local Redis tools and a Go toolchain that supports the race detector, run the following checks.
+
+```sh
+go vet ./...
+go test -race -count=1 -timeout=150s ./...
+```
+
+Share sanitized reproduction steps in [Issues](https://github.com/diandian921/RedisPilot/issues). Report security concerns [privately](SECURITY.md). Public patches are on hold pending [contribution terms](CONTRIBUTING.md).
+
+## License
+
+No project license has been selected.
