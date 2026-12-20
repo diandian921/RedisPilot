@@ -22,7 +22,12 @@ for target in darwin linux windows; do
   python3 .verify/notices.py "$stage/$name/$file"
   mkdir "$stage/$name/skills"
   cp -R skills/redispilot "$stage/$name/skills/"
-  cp -R README.md QUICKSTART.md SECURITY.md CONTRIBUTING.md CANDIDATE.md packaging/compat/.mcp.json packaging/compat/.codex-plugin packaging/compat/.claude-plugin packaging/portable/*.json "$stage/$name/"
+  mkdir "$stage/$name/docs" "$stage/$name/examples"
+  mkdir "$stage/$name/packaging"
+  cp packaging/readers.example.json "$stage/$name/packaging/"
+  cp docs/cover.png docs/guide.md docs/verification.md "$stage/$name/docs/"
+  cp examples/compare.sh "$stage/$name/examples/"
+  cp -R README.md README.en.md QUICKSTART.md SECURITY.md CONTRIBUTING.md CANDIDATE.md packaging/compat/.mcp.json packaging/compat/.codex-plugin packaging/compat/.claude-plugin packaging/portable/*.json "$stage/$name/"
   COPYFILE_DISABLE=1 tar --no-xattrs -C "$stage" -czf "dist/$name.tar.gz" "$name"
 done
 (cd dist && shasum -a 256 redispilot-1.0.0-rc.6-*.tar.gz > SHA256SUMS-1.0.0-rc.6 && shasum -a 256 -c SHA256SUMS-1.0.0-rc.6)

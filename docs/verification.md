@@ -1,0 +1,71 @@
+# 测试与打包
+
+[中文首页](../README.md) · [English](../README.en.md) · [兼容矩阵](../CANDIDATE.md)
+
+## 开发测试
+
+在源码根目录执行。Go 测试需要本机 Redis，使用临时目录和合成数据。
+
+```sh
+go vet ./...
+go test -race -count=1 -timeout=150s ./...
+python3 -B .verify/quality_test.py
+python3 -B tests/answers_test.py
+```
+
+## RC6 自动验收
+
+完整验收还需要六份历史 Mac 构建包和指定布局的测试容器，这些文件未随源码提供。首次克隆请先运行上方的开发测试。
+
+在 Intel Mac 工程根目录运行下列命令。需要 Go 1.26.12、Python 3.11 以上、govulncheck、Redis、Codex、Docker、OpenSSL、Homebrew 和下述跨端环境。默认使用 python3.12 和 PATH 下的 govulncheck，可通过 PYTHON、GOVULNCHECK 指定路径。使用隔离临时钥匙串和测试容器。安装和验证仅限临时目录，工程 bin 和 dist 会生成本地候选制品。
+
+```sh
+sh .verify/accept.sh
+```
+
+每次生成独立的 dist/acceptance.* 目录。只有命令退出码为零且本次目录含 PASS 文件，才表示完整通过。coverage/PASS 仅代表覆盖率和 Go 场景通过。日志可能包含临时本机路径，分享前请脱敏。只复验质量门槛时执行以下命令，输出目录必须尚不存在。
+
+```sh
+python3.12 -B .verify/quality_test.py
+python3.12 -B .verify/quality.py dist/coverage-$(date +%s)
+```
+
+- 默认与 keychaintest 两轮 Go 竞态测试的语句覆盖率各至少 85%。同一源码和标签下，将后者与安装、自动共享、Codex 三模式的独立进程计数按代码块取并集，至少 90%。不合并 Linux、Windows、Claude 或其他构建。任何测试跳过、缺少必需场景、计数为空或块位置与语句数不一致都阻断验收。
+- 合并后按文件分别要求 95%。范围为 config.go、core.go、pools.go、keychain_darwin.go、permissions_unix.go、http.go、server.go、mutation.go 和 skill.go，以及 internal 下的 scope.go、limit.go、guard.go 和 expiry.go。Skill 注册和安装、授权、凭据轮换、写前检查、实际写入、连接记录增改删等关键函数也分别要求 95%。按原始语句数比较。精确清单见 .verify/quality.py。metrics.csv 列出分子、分母和阈值，coverage.html 标出未命中代码。
+- 校验授权、审批绑定、撤权、并发写入、作用域和 ACL、连接身份、凭据补偿及私有存储时还要求对应测试通过。跨端 Claude 撤权以实际工具拒绝和原值保留为准。语句命中不衡量所有条件组合。
+
+## 自主加载复验
+
+可选的真实模型验证会消耗两端模型额度，不由常规验收静默启动。要求本机 Codex 和 cc 内 Claude Code 已登录。使用临时项目级 Skill、临时套接字 Redis 与只读 MCP，关闭重复发布。Codex 以独立 stdio 接入，Claude Code 经临时 HTTPS 服务访问。命令从工程根目录运行，依赖已构建的 bin/redispilot。
+
+```sh
+python3.12 -B .verify/live_skill.py both
+python3.12 -B .verify/live_skill.py both credentials
+```
+
+第一组检查实际加载、精确键和字段访问、随机值与凭据建议。第二组只允许查询登记清单。判定基于结构化事实和候选答复，无法证明任意自由文本建议都安全。模型生成具有随机性，单次通过仅证明该环境和该轮任务。项目级安装的验证不能证明纯 MCP 原生扩展会自动触发。
+
+## 分项复验
+
+在 Intel Mac 上从工程根目录执行。候选包位于 dist，包含二进制、说明、插件和 Skill。脚本不发布制品。Windows 仅交叉构建，尚未实机确认 ACL、SQLite 路径与 Credential Manager，Windows 不提供本机自动共享。
+
+```sh
+sh .verify/package.sh
+python3 -B .verify/audit_candidate.py
+python3 -B .verify/quickstart.py
+python3 -B .verify/upgrade.py
+python3 -B .verify/recovery.py
+python3 -B .verify/codex_matrix.py
+python3 -B .verify/shared_smoke.py
+python3 .verify/auto_smoke.py
+python3 .verify/setup_smoke.py
+RP_TEST_SETUP=1 python3 .verify/codex_smoke.py
+python3 .verify/brew_smoke.py
+sh .verify/linux_smoke.sh
+```
+
+upgrade.py 与 recovery.py 核对 dist 中保留的 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4 和 1.0.0-rc.5 Intel Mac 候选包哈希。可以通过 RP_TEST_PREVIOUS 指向同一 0.3.0 归档。脚本使用临时目录，验证升级回退、迁移进程中断、旧版意外停止、重新握手与空闲退出。
+
+自动共享脚本使用临时后台并主动模拟崩溃。配置脚本验证同版本不同安装路径间切换及回退，真实跨版本测试见 upgrade.py。Homebrew 测试复制本机 brew 到临时前缀，通过本地 tap 安装。Linux 测试沿用上述 Docker 环境，需可安装 Debian 的 Redis、D-Bus 与 GNOME Keyring 包。所有测试只用虚构数据。
+
+仅在隔离 Windows 测试账户下可用 `go test -tags keychaintest -run '^TestWindowsCredentialManager$' ./internal/app` 进行凭据写入、读取和删除验证。该用例使用随机记录并清理。Windows 数据目录、数据库及 HTTP 身份文件的 ACL 仅允许当前用户、SYSTEM 和本机管理员访问。未实机验收前不要用于业务凭据。

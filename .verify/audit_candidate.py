@@ -26,7 +26,8 @@ for line in rows:
             assert not re.search(r'(^|/)(clients|runtime[.]json|[.]env|.*[.](db|pem|key|sock))$',key)
             files[key]=archive.extractfile(item).read()
     exe='redispilot.exe' if 'windows' in name else 'redispilot'
-    required={exe,'README.md','QUICKSTART.md','CANDIDATE.md','SECURITY.md','CONTRIBUTING.md',
+    required={exe,'README.md','README.en.md','docs/cover.png','docs/guide.md','docs/verification.md',
+              'examples/compare.sh','packaging/readers.example.json','QUICKSTART.md','CANDIDATE.md','SECURITY.md','CONTRIBUTING.md',
               '.codex-plugin/plugin.json','.claude-plugin/plugin.json','.mcp.json','skills/redispilot/SKILL.md','plugin.json','mcp.json'}
     required.update('skills/redispilot/references/'+n+'.md' for n in ('connections','cache-debugging','credentials','mutation-safety','performance'))
     assert json.loads(files['plugin.json'])['version']==version

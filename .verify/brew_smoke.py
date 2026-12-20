@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(dir='/tmp',prefix='rpb-') as tmp:
   sha256 "{sha}"
   def install
     bin.install "redispilot"
-    pkgshare.install "skills", "README.md", "QUICKSTART.md", "CANDIDATE.md", "CONTRIBUTING.md", "SECURITY.md", "third-party"
+    pkgshare.install "skills", "docs", "examples", "packaging", "README.md", "README.en.md", "QUICKSTART.md", "CANDIDATE.md", "CONTRIBUTING.md", "SECURITY.md", "third-party"
   end
 end
 ''')
