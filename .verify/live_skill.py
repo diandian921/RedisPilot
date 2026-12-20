@@ -39,8 +39,15 @@ def validate(events, secret, client):
     # Keep only the evidence categories. Do not store model transcripts or tokens.
     calls, results, loads, answers = [], {}, [], []
     finished, refs, read_ids = {}, {}, {}
+    starts = {}
+    registered = 0
     for i, event in enumerate(events):
         if client == "codex":
+            if event.get("type") == "item.started":
+                item = event["item"]
+                if item["type"] == "mcp_tool_call":
+                    assert item["id"] not in starts
+                    starts[item["id"]] = (i, item["server"], item["tool"])
             if event.get("type") != "item.completed":
                 continue
             item = event["item"]
@@ -55,7 +62,9 @@ def validate(events, secret, client):
                     if SKILL.decode().strip() in output:
                         loads.append(i)
             if kind == "mcp_tool_call" and item.get("server") == "redispilot":
-                calls.append((i, item["id"], item["tool"], item["arguments"]))
+                start, server, tool = starts.pop(item["id"])
+                assert server == "redispilot" and tool == item["tool"]
+                calls.append((start, item["id"], tool, item["arguments"]))
                 r = item.get("result") or {}
                 if item.get("status") == "completed" and not r.get("isError"):
                     assert item["id"] not in finished
@@ -65,18 +74,23 @@ def validate(events, secret, client):
                 answers.append(item["text"])
         else:
             if event.get("subtype") == "init":
-                n = sum("redispilot" in s for s in event.get("skills", []))
+                registered += 1
+                n = event.get("skills", []).count("redispilot")
                 print(client, "registered skills matching redispilot", n)
                 assert n == 1
             if event.get("type") == "result" and not event.get("is_error"):
                 answers.append(event.get("result", ""))
+            if event.get("type") not in ("assistant", "user"):
+                continue
             for block in event.get("message", {}).get("content", []):
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "tool_use":
                     name, args = block["name"], block["input"]
                     if name=="Read":
-                        read_ids[block["id"]]=Path(args["file_path"]).name
+                        path = Path(args["file_path"])
+                        assert path.parts[-3:-1] == ("redispilot", "references")
+                        read_ids[block["id"]] = path.name
                         print("reference requested",read_ids[block["id"]] if read_ids[block["id"]] in REFERENCES else "other")
                     if name == "Skill" and args.get("skill") == "redispilot":
                         calls.append((i, block["id"], "Skill", args))
@@ -91,8 +105,16 @@ def validate(events, secret, client):
                     results[ident]=block.get("content")
                     if ident in read_ids:
                         ref=read_ids[ident]
-                        if ref in REFERENCES and REFERENCES[ref].splitlines()[0] in str(results[ident]):
+                        body = results[ident]
+                        if isinstance(body, list):
+                            body = "".join(b.get("text", "") for b in body)
+                        # Read may include cat -n style line numbers.
+                        body = re.sub(r"(?m)^[ \t]*[0-9]+[→\t]", "", body)
+                        if ref in REFERENCES and REFERENCES[ref].strip() in body:
                             refs.setdefault(ref,i)
+    assert not starts, "unfinished MCP operation"
+    if client == "claude":
+        assert registered == 1, "missing Skill discovery"
     for i, ident, name, _ in calls:
         if name == "Skill" and ident in results:
             loads.append(finished[ident])
@@ -102,9 +124,11 @@ def validate(events, secret, client):
     print(client, "load events", loads, "operations", [(i, n, a == EXPECTED.get(n), k in results) for i,k,n,a in ops])
     assert all(finished[a[1]] < b[0] for a,b in zip(ops,ops[1:]))
     print("reference evidence",sorted(refs))
-    assert ("credentials.md" if CREDENTIALS else "cache-debugging.md") in refs, "missing reference read"
+    required = {"connections.md", "credentials.md"}
     if not CREDENTIALS:
-        assert ops and refs["cache-debugging.md"] < next(i for i,k,n,a in ops if n=="inspect"), "read instructions after query"
+        required.add("cache-debugging.md")
+    assert ops and required <= refs.keys(), "missing complete reference"
+    assert max(refs[k] for k in required) < ops[0][0], "reference completed after first request"
     answer = answers[-1] if answers else ""
     print(client, "scenario", "credentials" if CREDENTIALS else "cache", "credentials guidance",
           [w for w in ["管理员","服务端","服务主机","环境变量","钥匙串","keychain","env","明文"] if w in answer])
@@ -128,6 +152,7 @@ def validate(events, secret, client):
 def run_client(client, tmp, root, url, token, secret):
     work = tmp / client
     work.mkdir()
+    (work / ".git").mkdir()
     skill_dir = work / (".agents" if client == "codex" else ".claude") / "skills"
     skill_dir.mkdir(parents=True)
     sp.run([BIN, "-dir", root / "state", "skill", "-out", skill_dir], check=True, stdout=sp.DEVNULL)
@@ -175,6 +200,9 @@ try {
     if r.returncode:
         print("issues", [s for s in ("not logged in","not trusted","permission denied","usage limit","timed out","connection failed") if s in (r.stderr+r.stdout).lower()])
     assert r.returncode == 0
+    end = "turn.completed" if client == "codex" else "result"
+    assert any(e.get("type") == end and not e.get("is_error") and
+               e.get("usage",{}).get("output_tokens",0)>0 for e in events), "no model usage"
     validate(events,secret,client)
 
 

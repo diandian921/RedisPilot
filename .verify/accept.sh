@@ -37,6 +37,7 @@ check() {
 }
 check gates "$python" .verify/quality_test.py
 check semantics "$python" tests/answers_test.py
+check skill-events "$python" tests/skill_events_test.py
 check readers "$python" tests/readers_test.py
 check deployment "$python" tests/deploy_test.py
 check workflow-pins "$python" tests/workflow_test.py

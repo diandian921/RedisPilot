@@ -1,6 +1,6 @@
 """Upgrade only the known signed-off fixture. Never use the user's HOME."""
 from pathlib import Path
-import tempfile,subprocess as sp,sys,os
+import tempfile,subprocess as sp,sys,os,json
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/".verify"))
 from recovery import BIN,unpack,VERSION
 with tempfile.TemporaryDirectory() as tmp:
@@ -25,15 +25,28 @@ with tempfile.TemporaryDirectory() as tmp:
     for action in ["rollback","update"]:
         run(BIN,"-action",action,ok=False)
         assert custom.read_text()=="custom"
+    # Offline grants must never inherit active Redis probe fields.
+    grant=root/"clients"
+    grant.write_text("tmp reader "+"a"*64+"\n")
+    grant.chmod(0o600)
+    result=sp.check_output([BIN,"-dir",root/"state","doctor","-clients",grant],env=dict(HOME=tmp,PATH=os.environ["PATH"]))
+    assert json.loads(result)==[{"client":"tmp","state":"no_expiry"}]
 print("PASS RC5 -> candidate -> RC5 -> candidate, six files, custom edits preserved")
 
-with tempfile.TemporaryDirectory() as tmp:
-    root=Path(tmp)
-    dest=root/".agents/skills"
-    old=unpack("1.0.2",root)
-    run(old)
-    for action,ver in [("update",VERSION),("rollback","1.0.0-rc.6..1.0.2"),("update",VERSION)]:
-        run(BIN,"-action",action)
-        assert "installed="+ver in run(BIN,"-action","check")
-    assert (dest/"redispilot/references/cache-debugging.md").read_bytes()==Path("skills/redispilot/references/cache-debugging.md").read_bytes()
-print("PASS 1.0.2 Skill upgrade and rollback")
+for previous, label in [("1.0.2","1.0.0-rc.6..1.0.2"),("1.1.0","1.1.0..1.2.0"),("1.2.0","1.1.0..1.2.0"),("1.2.1","1.2.1")]:
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        dest=root/".agents/skills"
+        run(unpack(previous,root))
+        def content():
+            return {p.relative_to(dest):p.read_bytes() for p in dest.rglob("*.md")}
+        original=content()
+        assert "installed="+label in run(BIN,"-action","check")
+        for action,ver in [("update",VERSION),("rollback",label),("update",VERSION)]:
+            run(BIN,"-action",action)
+            assert "installed="+ver+" " in run(BIN,"-action","check")
+            if action=="rollback":
+                assert content()==original
+            else:
+                assert content()=={p.relative_to("skills"):p.read_bytes() for p in Path("skills/redispilot").rglob("*.md")}
+    print("PASS",previous,"Skill upgrade and rollback")

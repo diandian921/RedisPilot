@@ -5,19 +5,23 @@
   &nbsp; | &nbsp; <a href="#安装">安装</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用手册</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.2.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
+  <a href="CANDIDATE.md"><code>v1.2.2</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
 </p>
 
 # RedisPilot
 
-**一个 MCP 服务连接多套 Redis，让 Codex 和 Claude Code 按名称查询缓存。**
+**RedisPilot 让你在 Codex、Claude Code 或命令行里按名称管理和使用多套 Redis。**
 
-开发、测试环境里可能都有 `demo:profile`。用 RedisPilot 给每个连接起个名字，固定它的数据库和可访问的键前缀。以后在对话中说「查一下 staging 里的 `demo:profile`」，助手就能选中对应的 Redis，无需你在聊天里粘贴连接串或密码。
+把每个连接的地址、DB、可访问的键前缀和权限配置一次。之后直接说「比较 staging 和 preview 里 `demo:profile` 的类型和过期时间」，无需把连接串或密码贴进对话。RedisPilot 通过 MCP 向 AI 助手提供工具，也可以单独作为 CLI 使用。
 
-- **多实例管理**　通过 CLI 登记和测试连接。不同实例、同一实例的不同 DB 都可以分别命名。
-- **缓存排障**　查类型、长度和剩余过期时间，按前缀找键，或只读一个 Hash 字段。
-- **权限控制**　默认关闭写入、删除和连接管理工具。共享 HTTP 服务还可以限制每个客户端可见的连接和操作。
-- **可选 Agent Skill**　指导助手先确认环境、检查元数据，再决定是否需要读取内容。也可以单独使用 CLI。
+| 场景 | 可以做什么 |
+| --- | --- |
+| 日常查询 | 查看可用连接，按前缀找键，读取指定 Hash 字段或分页查看集合 |
+| 数据管理 | 登记和测试连接、轮换凭据。在获得授权后更新已有 String、修改 Hash 字段或删除单个键 |
+| 开发调试 | 跨环境对比类型和 TTL，检查 String 是否为有效 JSON 或 UTF-8 |
+| 运维诊断 | 检查连接健康状态，区分权限拒绝、超时与断连，排查缓存未命中和大键 |
+
+**默认只读。** 写入、删除和连接管理工具需要单独启用。共享服务可以按客户端限制可见连接和操作。
 
 ## 安装
 
@@ -33,7 +37,7 @@ go build -o bin/redispilot .
 
 后续命令均在仓库根目录执行。客户端会记录可执行文件的绝对路径，移动文件后需要[更新配置](docs/guide.md#预览和安装客户端配置)。
 
-在包含该模块的源码目录可执行 `go install ./cmd/redispilot`。对应版本标签发布后，也可运行 `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.0`，程序名为小写 redispilot。使用安装包时，按系统选择 darwin、linux 或 windows，按处理器选择 amd64 或 arm64，解压前核对 SHA-256 清单。
+在包含该模块的源码目录可执行 `go install ./cmd/redispilot`。对应版本标签发布后，也可运行 `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.2`，程序名为小写 redispilot。使用安装包时，按系统选择 darwin、linux 或 windows，按处理器选择 amd64 或 arm64，解压前核对 SHA-256 清单。
 
 ## 快速开始
 
@@ -83,6 +87,16 @@ bin/redispilot setup -client claude -config /path/to/project/.mcp.json
 
 预期先看到 `staging`、DB 1 和 `demo:`，再看到与 CLI 一致的键类型。TTL 会随时间变化。若助手在容器中运行，请改用[带身份认证的 HTTPS 服务](docs/guide.md#多客户端共用一个服务)。
 
+## 更多用法
+
+以下示例假设已登记相应连接，并且当前身份具有所需权限。
+
+- **日常查询**　「列出我能看到的 Redis 连接、DB、前缀和权限，不读取任何键。」
+- **字段核对**　「如果 staging 的 `demo:profile` 是 Hash，只读 `tier` 字段，区分字段缺失和空字符串。」
+- **变更预检**　「我打算把 staging 的 `demo:profile` 中的 `tier` 改成 silver。只检查类型、TTL 和权限，不执行修改。」
+- **开发调试**　「比较 staging 和 preview 里 `demo:profile` 的类型和 TTL，不读值。」
+- **运维诊断**　「只检查 staging 的 `demo:profile` 是否存在。把观察结果和可能原因分开。」
+
 ## 工作原理
 
 ```mermaid
@@ -110,18 +124,26 @@ flowchart LR
 
 用 `read -fields-only` 列出 Hash 字段名，用 `read -stream-count 8` 每页读取最多八条 Stream 记录。MCP 对应参数为 `fields_only` 和 `stream_count`。检查每页的 `skipped` 和末页的 `truncated`。CLI 加 `-strict` 后，漏项或未读完都会返回非零退出码。
 
-### 对比两个环境的缓存
+### 跨环境调试
+
+以下命令假设已分别登记 staging 和 preview，预期两个键都是 Hash，剩余 TTL 为 5 至 60 秒。首个目标的元数据在顶层，其余结果按输入顺序放在 `also` 中。
 
 ```sh
-bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile \
-  -expect-type string -min-ttl-ms 5000 -max-ttl-ms 60000
+bin/redispilot inspect -name staging -key demo:profile -also preview=demo:profile \
+  -expect-type hash -min-ttl-ms 5000 -max-ttl-ms 60000
 ```
 
-按输入顺序查看 `findings`。永久有效、键不存在和剩余时间低于下限会分别标记。上述检查只使用元数据。仅在获准核对内容时添加 `-encoding json` 或 `-encoding utf8`。此时每个目标都需要 read 权限。服务端校验不超过 2048 字节的完整 String，不返回原文，超长时报告 `too_large`。
+按输入顺序查看 `findings`。永久有效、键不存在和剩余时间低于下限会分别标记。上述检查只使用元数据。检查 String 时改用 `-expect-type string`，仅在获准核对内容时添加 `-encoding json` 或 `-encoding utf8`。此时每个目标都需要 read 权限。服务端校验不超过 2048 字节的完整 String，不返回原文，超长时报告 `too_large`。
+
+### 连接健康检查
+
+在获准探测的主机上运行 `bin/redispilot doctor -name staging`。该命令会主动连接目标，返回状态、分类代码和耗时。无参数 `doctor` 只检查本地共享服务。单次耗时不能定位 Redis 性能瓶颈。
 
 ## Agent Skill
 
-[RedisPilot Skill](skills/redispilot/SKILL.md) 按需加载连接选择、缓存排障、凭据接入、性能初筛和变更审批五份指南。MCP 服务默认发布 Skill。若客户端只支持本地 Skill，先将 `skills_root` 设为它的技能目录，再执行安装命令。
+[RedisPilot Skill](skills/redispilot/SKILL.md) 根据任务选择参考页。查清单时只列连接，读单个字段时先确认类型，跨环境调试时先比较元数据。变更预检只报告权限和影响，实际操作另需明确授权。
+
+MCP 服务默认发布 Skill。若客户端只支持本地 Skill，先将 `skills_root` 设为它的技能目录，再执行安装命令。
 
 ```sh
 bin/redispilot skill -out "$skills_root"
@@ -136,26 +158,23 @@ bin/redispilot skill -out "$skills_root"
 
 `read` 在 `inspect` 基础上增加读值权限，`scan` 再增加枚举权限。所有操作仍受连接前缀约束。详见[授权示例](packaging/readers.example.json)与[单键写入和删除](docs/guide.md#受限写入与精确删除)。
 
-## 更多用法
+### 读取上限
 
-- **缓存未命中**　「检查 staging 的 demo:profile 是否存在。只报告能确认的事实，不推断消失原因。」
-- **字段核对**　「确认 staging 的 demo:profile 是 Hash 后，只读取 tier 字段，区分字段缺失和空字符串。」
-- **跨环境比较**　「比较 staging 和 preview 中 demo:profile 的类型和 TTL，不读取值。」需先登记两个连接。
+Hash 指定字段可加 `-field-pages -pages 70 -strict`，MCP 使用 `field_pages: true` 和同一 `field`。须有 HSTRLEN 和 HMGET 权限。首次读取在会话中保存最多 128 KiB 的单字段快照，每页最多 2048 字节，Base64 分片先解码再拼接。普通按字段读取仍限制 2048 字节。扫描和列表窗口每批最多消耗 1 MiB，交给解码器最多 64 KiB，超限会报错。
+
+### HTTP 身份
+
+原子替换身份文件后，变更身份须重连，其余身份保留会话。身份文件不可用时拒绝访问。审计输出 JSON Lines，含授权连接别名，须保护日志。
+
+### 跨库检查
+
+跨库 inspect 最多 16 个明确目标，先逐项核验权限，单次请求最多并行检查 4 项。整批仍限 5 秒，输入顺序不变，任一项失败不返回部分结果。多库读取不保证同一时刻快照。
 
 ## 文档与路线图
 
 [快速开始与卸载](QUICKSTART.md) · [部署与使用](docs/guide.md) · [测试与打包](docs/verification.md) · [兼容性](CANDIDATE.md) · [安全反馈](SECURITY.md)
 
-**已完成**　1.1 支持多实例查询、客户端共享、按连接授权和 Skill 按需加载。已验证 Intel Mac 和 Linux 容器。Windows 仅完成交叉构建和静态检查。
-
 [更新记录](CHANGELOG.md) · [路线图](ROADMAP.md)
-
-若已登记 blue 和 green，以下命令可对比同名键的元数据，并单独探测 blue。首项结果位于顶层，其他结果按输入顺序放入 also。
-
-~~~sh
-bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile
-bin/redispilot doctor -name blue
-~~~
 
 ## 开发与贡献
 
@@ -171,15 +190,3 @@ go test -race -count=1 -timeout=150s ./...
 ## 许可证
 
 项目尚未选定许可证。
-
-## 1.2.0
-
-Hash 指定字段可加 `-field-pages -pages 70 -strict`，MCP 使用 `field_pages: true` 和同一 `field`。须有 HSTRLEN 和 HMGET 权限。首次读取在会话中保存最多 128 KiB 的单字段快照，每页最多 2048 字节，Base64 分片先解码再拼接。普通按字段读取仍限制 2048 字节。扫描和列表窗口每批最多消耗 1 MiB，交给解码器最多 64 KiB，超限会报错。
-
-## 1.2.0
-
-原子替换身份文件后，变更身份须重连，其余身份保留会话。身份文件不可用时拒绝访问。审计输出 JSON Lines，含授权连接别名，须保护日志。
-
-## 1.2.0
-
-跨库 inspect 最多 16 个明确目标，先逐项核验权限，单次请求最多并行检查 4 项。整批仍限 5 秒，输入顺序不变，任一项失败不返回部分结果。多库读取不保证同一时刻快照。

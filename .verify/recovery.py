@@ -12,6 +12,8 @@ import time
 
 BIN = Path("bin/redispilot").resolve()
 PREVIOUS = {
+    "1.2.1": "578aa80c45e62f7607ee8502bc0fd71beabe9d140c3c4d90e9b857fb4e3567c9",
+    "1.2.0": "1212dfbddb6045b30951a84de44b52ab7ab4cc48ba00dc08c4f69ee5389624ed",
     "1.1.2": "79fcba9c95492f7855c6cfb126c7d48d60fddec086e7ea7cfe3c004077f14ec1",
     "1.1.1": "a2fa2d0a8cc41ab8ada4977ce09b25a3c6fba58d46d911012cf8c14910ad9166",
     "1.1.0": "772983af5b80c4160ac4c1a3fdb3a78fcf491eb439eb9995810faf030ac4bbbf",
@@ -33,7 +35,11 @@ def unpack(version, root):
     archive = Path("dist", name + ".tar.gz")
     if version == "0.3.0":
         archive = Path(os.environ.get("RP_TEST_PREVIOUS", archive))
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == PREVIOUS[version]
+    pins = {PREVIOUS[version]}
+    # Two separately accepted 1.2.0 builds share the version string.
+    if version == "1.2.0":
+        pins.add("3d4b7535d84b9e3249810377a37071eaa11eecd35b5901a38644c745c3011456")
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() in pins
     exe = root / ("prev-" + version)
     with tarfile.open(archive) as tar:
         exe.write_bytes(tar.extractfile(name + "/redispilot").read())

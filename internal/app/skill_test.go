@@ -119,6 +119,13 @@ func TestSkillCacheEvidence(t *testing.T) {
 	if len(empty.Entries) != 1 || empty.Entries[0].Field != "present" || empty.Entries[0].Value != "" {
 		t.Fatal("empty string or field isolation")
 	}
+	for field, want := range map[string]int{"absent": 0, "present": 1, "other": 1} {
+		masked, err := p.readTool(ctx, readOptions{Read: Read{KeyInput: key, Field: field}, Redact: true})
+		check(t, err)
+		if masked.Type != "hash" || masked.RedactedCount == nil || *masked.RedactedCount != want || len(masked.Entries) != 0 || masked.Value != nil {
+			t.Fatal("masked field presence is ambiguous")
+		}
+	}
 	check(t, c.Del(ctx, key.Key).Err())
 	gone, err := p.inspect(ctx, key)
 	check(t, err)

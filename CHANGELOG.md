@@ -1,6 +1,15 @@
 # RedisPilot changelog
 
-## Unreleased
+## 1.2.2
+
+- Distinguish hidden Hash field values from missing fields in the Skill. Keep offline identity reports separate from network probe codes.
+
+- Keep timeouts, disconnects, malformed replies and actual budget limits distinct during List and SCAN-family reads. Add sanitized health codes to target probes. Preserve unknown outcomes for interrupted mutations.
+- Accept the exact lowercase 32-hex IDs produced by legacy database migrations in scoped reader plans and on the server. A differently spelled ID grants no access.
+
+## 1.2.1
+
+- Read the relevant Skill references before tool calls and reuse the catalog in the same task. Test event ordering, duplicate calls and incomplete reads. Recognize original 1.1.0 through 1.2.0 Skill bundles for atomic upgrades.
 
 - Point oversized Hash reads to explicit field paging when eligible. Drain bounded List windows without retrying each element or losing the item after lookahead.
 - Retry a failed identity file read once. Persistent errors reject authentication and retire sessions while retaining rate counters. Registered tools now supply their own audit names. Read grants use typed actions.

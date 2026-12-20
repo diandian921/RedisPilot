@@ -133,7 +133,7 @@ func TestAuditOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		err     error
 		outcome string
-	}{{nil, "success"}, {errUnknown, "unknown"}, {errTimeout, "timeout"}, {errACL, "denied"}, {errRedis, "error"}} {
+	}{{nil, "success"}, {errUnknown, "unknown"}, {errTimeout, "timeout"}, {errACL, "denied"}, {errRedis, "error"}, {errDisconnect, "disconnected"}, {errResponse, "server"}, {errBudget, "budget"}} {
 		log.Reset()
 		h := l.Gate("client", &log, admission.Tools{"read": {}})(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
 			recordOutcome(ctx, tc.err)

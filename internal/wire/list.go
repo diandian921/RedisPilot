@@ -2,11 +2,9 @@
 package wire
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"io"
-	"strconv"
 )
 
 // A list has absolute ranks. If a complete bulk header proves an item
@@ -25,65 +23,45 @@ func (*ListLimit) Unwrap() error { return ErrBudget }
 // proves the list ended, including when that last item was over budget.
 const ListWindow = 17
 
-func arrayLength(line []byte, kind byte) (int, error) {
-	if len(line) < 4 || line[0] != kind || !bytes.HasSuffix(line, []byte("\r\n")) {
-		return 0, ErrBudget
-	}
-	n, e := strconv.ParseUint(string(line[1:len(line)-2]), 10, 31)
-	if e != nil {
-		return 0, ErrBudget
-	}
-	return int(n), nil
-}
-
 // One non-pipelined LRANGE, at most 16 items and one lookahead. Retain
 // one byte past the item limit to distinguish omissions from exact hits.
 func projectList(src io.Reader) ([]byte, error) {
-	budget := &io.LimitedReader{R: src, N: ScanBytes}
-	r := bufio.NewReader(budget)
-	line, e := r.ReadSlice('\n')
+	r := newProjection(src)
+	line, e := r.line()
 	if e != nil {
-		return nil, ErrBudget
+		return nil, e
 	}
-	if line[0] == '-' && bytes.HasSuffix(line, []byte("\r\n")) {
+	if line[0] == '-' {
 		return bytes.Clone(line), nil
 	}
 	count, e := arrayLength(line, '*')
-	if e != nil || count > ListWindow {
+	if e != nil {
+		return nil, e
+	}
+	if count > ListWindow {
 		return nil, ErrBudget
 	}
 	values := make([]string, 0, count)
 	for i := range count {
-		line, e = r.ReadSlice('\n')
+		n, e := r.length('$')
 		if e != nil {
-			if budget.N == 0 && i > 0 {
+			if e == ErrBudget && r.budget.N == 0 && i > 0 {
 				return nil, &ListLimit{Prefix: values, More: true}
 			}
-			return nil, ErrBudget
-		}
-		n, e := arrayLength(line, '$')
-		if e != nil {
 			return nil, e
 		}
-		if int64(n)+2 > budget.N+int64(r.Buffered()) {
+		b, e := r.bulk(n, min(n, PageBytes+1))
+		if e == ErrBudget {
 			skip := n > PageBytes
 			return nil, &ListLimit{Prefix: values, Skip: skip, More: !skip || i+1 < count || count == ListWindow}
 		}
-		b := make([]byte, min(n, PageBytes+1))
-		if _, e = io.ReadFull(r, b); e != nil {
-			return nil, ErrBudget
-		}
-		if _, e = r.Discard(n - len(b)); e != nil {
-			return nil, ErrBudget
-		}
-		var end [2]byte
-		if _, e = io.ReadFull(r, end[:]); e != nil || string(end[:]) != "\r\n" {
-			return nil, ErrBudget
+		if e != nil {
+			return nil, e
 		}
 		values = append(values, string(b))
 	}
 	if r.Buffered() != 0 {
-		return nil, ErrBudget
+		return nil, ErrProtocol
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "*%d\r\n", count)

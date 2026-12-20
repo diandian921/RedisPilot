@@ -36,11 +36,16 @@ func TestLegacyUpgrade(t *testing.T) {
 	if saved.ID != r.ID {
 		t.Fatal("changed ID on restart")
 	}
+	client, err := parseClients([]byte("viewer reader " + tokenA + " 2099-01-01T00:00:00Z " + saved.ID + ":inspect"))
+	check(t, err)
+	if len(client) != 1 || !client[0].grants.Allows(saved.ID, "inspect") || client[0].grants.Allows(saved.ID, "read") {
+		t.Fatal("migrated scope lost its ceiling")
+	}
 	check(t, again.drop(ctx, Identity{saved.Name, saved.Revision}))
 	fresh := newRecord(Connection{Name: "sample", Address: "127.0.0.1:6380", Prefix: "demo:", Auth: "none"}, "")
 	check(t, again.insert(ctx, fresh, false))
 	d := deployment{writeID: r.ID, deleteID: r.ID, interactive: true}
-	if d.mode(fresh.Connection, "delete") != "disabled" || d.mode(fresh.Connection, "set") != "disabled" {
+	if client[0].grants.Allows(fresh.ID, "inspect") || d.mode(fresh.Connection, "delete") != "disabled" || d.mode(fresh.Connection, "set") != "disabled" {
 		t.Fatal("new target inherited rights")
 	}
 }

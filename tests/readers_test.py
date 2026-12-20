@@ -4,6 +4,16 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from readers import build,unique
 
 class Readers(unittest.TestCase):
+    def test_legacy_pin(self):
+        item = dict(name="lab", db=1, prefix="demo:", mode="inspect", id="a1"*16)
+        row = dict(item, access="read-only")
+        self.assertTrue(build({"viewer":[item]},[row],1).decode().rstrip().endswith(item["id"]+":inspect"))
+        for other in ("a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1", "A1"*16, "g"*32, 1):
+            with self.assertRaises(ValueError):
+                build({"viewer":[dict(item,id=other)]},[row],1)
+        with self.assertRaises(ValueError):
+            build({"viewer":[item]},[dict(row,access="default")],1)
+
     def test_pinned(self):
         plan=json.loads(Path("packaging/readers.example.json").read_text())
         row=dict(plan["desktop"][0],access="read-only")

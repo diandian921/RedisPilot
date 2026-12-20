@@ -9,7 +9,7 @@ go mod verify
 go vet ./...
 sh .verify/install_entry.sh
 go test -race -count=1 -timeout=210s ./...
-for f in .verify/quality_test.py tests/answers_test.py tests/readers_test.py tests/deploy_test.py tests/workflow_test.py; do
+for f in .verify/quality_test.py tests/answers_test.py tests/skill_events_test.py tests/readers_test.py tests/deploy_test.py tests/workflow_test.py; do
   "$py" "$f"
 done
 "$py" .verify/release_version.py

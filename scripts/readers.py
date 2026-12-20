@@ -24,7 +24,10 @@ def build(plan, rows, hours):
             if set(grant) != {"id","name","db","prefix","mode"} or grant["mode"] not in ("inspect","read","scan"):
                 raise ValueError("expected exact pinned grant")
             ident = grant["id"]
-            if ident in seen or str(uuid.UUID(ident)) != ident:
+            if not isinstance(ident, str):
+                raise ValueError("invalid ID")
+            uid = uuid.UUID(ident)
+            if ident in seen or ident not in (str(uid), uid.hex):
                 raise ValueError("invalid or duplicate ID")
             match = [row for row in rows if all(row[k] == grant[k] for k in ("name","id","db","prefix"))]
             if len(match)!=1 or match[0]["access"]!="read-only" or type(grant["db"])!=int:

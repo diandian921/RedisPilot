@@ -5,19 +5,23 @@
   &nbsp; | &nbsp; <a href="#installation">Installation</a> · <a href="#quickstart">Quickstart</a> · <a href="docs/guide.md">User guide (中文)</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.2.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
+  <a href="CANDIDATE.md"><code>v1.2.2</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
 </p>
 
 # RedisPilot
 
-**One MCP server for multiple Redis instances. Query them by name from Codex or Claude Code.**
+**Manage and use multiple Redis instances by name from Codex, Claude Code or your terminal.**
 
-The same key, `demo:profile`, might exist in both development and staging. Give each connection a name, a fixed database and a literal key prefix. Then ask your agent to “check `demo:profile` on staging” without pasting a connection string or password into chat.
+Configure each connection once with its address, database, key prefix and permissions. Then ask “Compare the type and expiry of `demo:profile` on staging and preview” without pasting credentials into chat. RedisPilot provides an MCP server for AI agents and a standalone CLI.
 
-- **Manage connections.** Register and test targets with the CLI. Give separate names to different servers or databases on the same server.
-- **Debug a cache.** Check a key’s type, length and remaining TTL, find keys by prefix or read one Hash field.
-- **Control access.** Write, delete and connection management tools are off by default. A shared HTTP server can also limit the connections and operations available to each client.
-- **Guide your agent.** An optional Skill helps it confirm the target and inspect metadata before deciding whether it needs a value. The CLI also works on its own.
+| Task | What you can do |
+| --- | --- |
+| Everyday queries | List visible connections, find keys by prefix, read a single Hash field or page through a collection |
+| Data management | Register and test connections or rotate credentials. With permission, update an existing String, set a Hash field or delete one key |
+| Development | Compare types and TTLs across environments or validate a String as JSON or UTF-8 |
+| Operations | Check connectivity, distinguish access denials from timeouts and disconnects, and investigate cache misses or large keys |
+
+**Read-only by default.** Write, delete and connection management tools require separate opt-in. A shared server can restrict each client's connections and operations.
 
 ## Installation
 
@@ -31,7 +35,7 @@ go build -o bin/redispilot .
 
 For a separate local installation, run `sh scripts/install.sh` from the source or extracted archive. It installs under ~/.local/bin and refuses to overwrite an existing executable. Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
 
-For a Go installation from a checkout containing this module, run `go install ./cmd/redispilot`. Once a matching tag is available, use `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.0`. Go writes the lowercase executable to GOBIN or the default Go bin directory. For packaged builds, choose macOS (darwin), Linux or Windows and match amd64 or arm64 to your machine. Verify the SHA-256 manifest before extraction.
+For a Go installation from a checkout containing this module, run `go install ./cmd/redispilot`. Once a matching tag is available, use `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.2`. Go writes the lowercase executable to GOBIN or the default Go bin directory. For packaged builds, choose macOS (darwin), Linux or Windows and match amd64 or arm64 to your machine. Verify the SHA-256 manifest before extraction.
 
 ## Quickstart
 
@@ -81,6 +85,16 @@ Start a new session. For Claude Code, open the project you just configured. Try 
 
 Look for `staging`, DB 1 and `demo:`, followed by the key type you saw in the CLI. The TTL may have changed. For a client in a container, use an [authenticated HTTPS service](docs/guide.md#多客户端共用一个服务).
 
+## More examples
+
+Use registered connections and only request operations your identity permits.
+
+- **Inventory** — “List my visible connections, databases, prefixes and permissions. Don't access any keys.”
+- **Field lookup** — “If `demo:profile` on staging is a Hash, read only `tier`. Distinguish an absent field from an empty string.”
+- **Change preview** — “I plan to set `tier` to silver in `demo:profile` on staging. Check the type, TTL and permissions only. Do not apply the change.”
+- **Development** — “Compare the type and TTL of `demo:profile` on staging and preview. Skip both values.”
+- **Operations** — “Check whether `demo:profile` exists on staging. Separate observations from possible explanations.”
+
 ## How it works
 
 ```mermaid
@@ -106,18 +120,28 @@ Four tools are available by default. Pass a connection name to each key lookup.
 | `read` | Read String, Hash, List, Set, ZSet or Stream pages | May return sensitive content |
 | `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
 
-### Check a cache entry across environments
+Use `-strict` with `read` or `scan` to fail on skipped items or an unfinished last page. For `read`, use `-fields-only` for Hash field names or `-stream-count 8` for up to eight Stream records per page. Use `-redact` with list, read or scan to reduce output. These options do not change permissions.
+
+### Compare environments
+
+Register staging and preview first. This example expects two Hash keys with 5 to 60 seconds left. The first result appears at the top level. Additional results follow input order in `also`.
 
 ```sh
-bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile \
-  -expect-type string -min-ttl-ms 5000 -max-ttl-ms 60000
+bin/redispilot inspect -name staging -key demo:profile -also preview=demo:profile \
+  -expect-type hash -min-ttl-ms 5000 -max-ttl-ms 60000
 ```
 
-Read `findings` in request order. A persistent key, a missing key and a TTL below the minimum are distinct outcomes. These checks use metadata alone. Only add `-encoding json` or `-encoding utf8` when authorized to inspect the content. This requires read access on every target. The server checks complete Strings up to 2048 bytes without returning the bytes. Larger Strings report `too_large`.
+Read `findings` in request order. A persistent key, a missing key and a TTL below the minimum are distinct outcomes. These checks use metadata alone. For String keys, switch to `-expect-type string`. Only add `-encoding json` or `-encoding utf8` when authorized to inspect the content. This requires read access on every target. The server checks complete Strings up to 2048 bytes without returning the bytes. Larger Strings report `too_large`.
+
+### Connection health
+
+On an authorized host, `bin/redispilot doctor -name staging` actively probes the target and returns a status, code and elapsed time. Plain `doctor` checks the local shared service only. One timing sample cannot identify the cause of a slowdown.
 
 ## Agent Skill
 
-The [RedisPilot Skill](skills/redispilot/SKILL.md) loads guidance on target selection, cache debugging, credentials, performance checks and change approvals as needed. The MCP server publishes the Skill by default. For a client that only loads local Skills, set `skills_root` to its skills directory before running this command.
+The [RedisPilot Skill](skills/redispilot/SKILL.md) selects guidance for each task. Inventory stops at the connection list. Field lookups check the type first. Comparisons start with metadata. A change preview reports permissions and impact without applying the change.
+
+The MCP server publishes the Skill by default. For a client that only loads local Skills, set `skills_root` to its skills directory before running this command.
 
 ```sh
 bin/redispilot skill -out "$skills_root"
@@ -132,28 +156,23 @@ When using a local copy, include `-no-skill` in the `setup` command above to avo
 
 `read` adds value access to `inspect`. `scan` adds key enumeration to `read`. All three respect the connection’s prefix. See the [access plan](packaging/readers.example.json) and [single-key writes and deletes](docs/guide.md#受限写入与精确删除).
 
-## More examples
+### Reading limits
 
-- **Cache miss** — “Does demo:profile exist on staging? Report what you can verify. Don’t guess why it disappeared.”
-- **Field lookup** — “If demo:profile on staging is a Hash, read only tier. Distinguish a missing field from an empty string.”
-- **Compare environments** — “Compare the type and TTL of demo:profile on staging and preview. Skip both values.” Register both targets first.
+Use `read -field payload -field-pages -pages 70 -strict` with a name and key to page a Hash field (MCP `field_pages`). This opt-in mode requires HSTRLEN and HMGET, snapshots up to 128 KiB in the session and returns at most 2048 value bytes per page. Decode each Base64 chunk before joining. SCAN, SSCAN and HSCAN stream at most 1 MiB per reply, retaining at most 64 KiB for decoding. List windows also consume up to 1 MiB to skip oversized elements. Check `skipped` on every page.
+
+### HTTP identities
+
+Replace the private clients file atomically. Changed HTTP identities reconnect, unchanged identities keep their sessions. Invalid files fail closed. `-audit` writes JSON Lines including authorized connection aliases. Keep logs private. External actions are pinned by commit.
+
+### Multi-target checks
+
+Multi-target `inspect` preflights every target and runs at most four checks concurrently per request. Results keep input order. Errors return no partial batch. The five-second request deadline still applies. Registry transactions now own revision and overlapping-prefix checks through mutation dispatch.
 
 ## Documentation and roadmap
 
 [Quick start and removal](QUICKSTART.md#english-quick-start) · [User guide (中文)](docs/guide.md) · [Tests and packaging (中文)](docs/verification.md) · [Compatibility (中文)](CANDIDATE.md) · [Security reports](SECURITY.md)
 
-**Available in 1.1** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
-
 [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
-
-Compare metadata without fetching values. The first result is at the top level. Additional results follow input order in the also array.
-
-~~~sh
-bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile
-bin/redispilot doctor -name blue
-~~~
-
-Use the above with your own registered aliases. Use `-strict` with `read` or `scan` to fail if any page reports `skipped` or the last page is truncated. Use `-fields-only` to list Hash names and `-stream-count 8` to read up to eight Stream records per page. Add -redact to list, read or scan before sharing diagnostic output. Redaction still requires normal access and does not protect command history.
 
 ## Development and contributions
 
@@ -169,15 +188,3 @@ Share sanitized reproduction steps in [Issues](https://github.com/diandian921/Re
 ## License
 
 No project license has been selected.
-
-## 1.2.0
-
-Use `read -field payload -field-pages -pages 70 -strict` with a name and key to page a Hash field (MCP `field_pages`). This opt-in mode requires HSTRLEN and HMGET, snapshots up to 128 KiB in the session and returns at most 2048 value bytes per page. Decode each Base64 chunk before joining. SCAN, SSCAN and HSCAN stream at most 1 MiB per reply, retaining at most 64 KiB for decoding. List windows also consume up to 1 MiB to skip oversized elements. Check `skipped` on every page.
-
-## 1.2.0
-
-Replace the private clients file atomically. Changed HTTP identities reconnect, unchanged identities keep their sessions. Invalid files fail closed. `-audit` writes JSON Lines including authorized connection aliases. Keep logs private. External actions are pinned by commit.
-
-## 1.2.0
-
-Multi-target `inspect` preflights every target and runs at most four checks concurrently per request. Results keep input order. Errors return no partial batch. The five-second request deadline still applies. Registry transactions now own revision and overlapping-prefix checks through mutation dispatch.

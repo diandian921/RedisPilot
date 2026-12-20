@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +19,7 @@ import (
 	"github.com/diandian921/RedisPilot/internal/admission"
 	"github.com/diandian921/RedisPilot/internal/policy"
 	"github.com/diandian921/RedisPilot/internal/registry"
+	"github.com/diandian921/RedisPilot/internal/wire"
 )
 
 type vault interface {
@@ -124,11 +127,16 @@ func classify(err error) error {
 		return err
 	}
 	var ne net.Error
+	var dns *net.DNSError
+	var op *net.OpError
+	var response redis.Error
 	var cert *tls.CertificateVerificationError
 	var handshake tls.RecordHeaderError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return errTimeout
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
 	case redis.HasErrorPrefix(err, "WRONGPASS"), redis.HasErrorPrefix(err, "NOAUTH"):
 		return errAuth
 	case redis.HasErrorPrefix(err, "NOPERM"):
@@ -139,6 +147,16 @@ func classify(err error) error {
 		return errDB
 	case errors.Is(err, errBudget):
 		return errBudget
+	case errors.Is(err, wire.ErrProtocol):
+		return wire.ErrProtocol
+	case errors.As(err, &dns):
+		return errDNS
+	case errors.As(err, &op) && op.Op == "dial":
+		return errDial
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.As(err, &ne):
+		return errDisconnect
+	case errors.As(err, &response):
+		return errResponse
 	}
 	return errRedis
 }

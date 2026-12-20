@@ -7,10 +7,39 @@ import (
 
 	"github.com/diandian921/RedisPilot/internal/admission"
 	"github.com/diandian921/RedisPilot/internal/registry"
+	"github.com/diandian921/RedisPilot/internal/wire"
 )
 
 var errTLS = errors.New("failed TLS handshake with Redis")
 var errDB = errors.New("failed database selection in Redis")
+
+var errDNS = errors.New("could not resolve Redis address")
+var errDial = errors.New("could not connect to Redis")
+var errDisconnect = errors.New("connection to Redis interrupted")
+var errResponse = errors.New("error returned by Redis endpoint")
+
+// Expose only stable categories and reviewed messages. Never stringify an
+// arbitrary upstream error: it can contain endpoints, keys or credentials.
+func healthStatus(err error) (string, string) {
+	if err == nil {
+		return "ok", "ok"
+	}
+	for _, entry := range []struct {
+		cause error
+		code  string
+	}{
+		{errTimeout, "timeout"}, {context.DeadlineExceeded, "timeout"}, {context.Canceled, "canceled"},
+		{errSecret, "credential"}, {errAuth, "authentication"}, {errACL, "denied"},
+		{errTLS, "tls"}, {errDB, "database"}, {errBudget, "budget"},
+		{wire.ErrProtocol, "protocol"}, {errDNS, "dns"}, {errDial, "connect"},
+		{errDisconnect, "disconnected"}, {errResponse, "server"},
+	} {
+		if errors.Is(err, entry.cause) {
+			return entry.cause.Error(), entry.code
+		}
+	}
+	return errRedis.Error(), "error"
+}
 
 func recordOutcome(ctx context.Context, err error) {
 	switch {
@@ -18,6 +47,9 @@ func recordOutcome(ctx context.Context, err error) {
 		admission.Outcome(ctx, "timeout")
 	case errors.Is(err, errDenied), errors.Is(err, errPrefix), errors.Is(err, errACL):
 		admission.Outcome(ctx, "denied")
+	case errors.Is(err, errDNS), errors.Is(err, errDial), errors.Is(err, errDisconnect), errors.Is(err, wire.ErrProtocol), errors.Is(err, errResponse), errors.Is(err, errBudget):
+		_, code := healthStatus(err)
+		admission.Outcome(ctx, code)
 	case errors.Is(err, errUnknown):
 		admission.Outcome(ctx, "unknown")
 	}
@@ -39,6 +71,7 @@ type probeResult struct {
 	DB      int                 `json:"db"`
 	TLS     bool                `json:"tls"`
 	Auth    registry.AuthMethod `json:"auth"`
+	Code    string              `json:"code"`
 	State   string              `json:"state"`
 	Elapsed int64               `json:"elapsed_ms"`
 }
@@ -67,12 +100,12 @@ func targetHealth(ctx context.Context, dir, name string) error {
 			return errConflict
 		}
 		start := time.Now()
-		status := "ok"
-		if e = p.probe(ctx, r, ""); e != nil {
-			status = e.Error()
+		e = p.probe(ctx, r, "")
+		status, code := healthStatus(e)
+		if e != nil {
 			failed = errors.New("one or more Redis probes failed")
 		}
-		results = append(results, probeResult{row.Name, row.DB, row.TLS, row.Auth, status, time.Since(start).Milliseconds()})
+		results = append(results, probeResult{row.Name, row.DB, row.TLS, row.Auth, code, status, time.Since(start).Milliseconds()})
 	}
 	if name != "" && len(results) == 0 {
 		return errMissing

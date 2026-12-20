@@ -39,6 +39,11 @@ func tool[I, O any](catalog toolCatalog, name, desc string, readOnly, destructiv
 		return nil, out, err
 	})
 }
+
+// Both catalogs share the same discovery workflow. Clients without Skills
+// can still call the MCP tools directly.
+const catalogGuide = " If the redispilot Skill is installed, load it first. Finish reading references/connections.md and all task-specific guides before this call, never in parallel with it. Reuse one listing per task unless grants or connections change."
+
 func newServer(p *pilot, d deployment) (*mcp.Server, error) {
 	if p.grants != nil {
 		d.manage, d.interactive, d.writeID, d.deleteID = false, false, "", ""
@@ -69,7 +74,7 @@ func newServer(p *pilot, d deployment) (*mcp.Server, error) {
 	}
 	catalog := toolCatalog{server: s, names: admission.Tools{}}
 	if !manage && d.writeID == "" && d.deleteID == "" {
-		tool(catalog, "list_connections", "List visible names, DBs, literal prefixes and allowed read operations. Does not test availability.", true, false,
+		tool(catalog, "list_connections", "List visible names, DBs, literal prefixes and allowed read operations. Does not test availability."+catalogGuide, true, false,
 			func(ctx context.Context, _ struct{}) (registry.Catalog, error) {
 				out := registry.Catalog{Connections: []registry.Summary{}}
 				rows, err := p.active(ctx)
@@ -82,7 +87,7 @@ func newServer(p *pilot, d deployment) (*mcp.Server, error) {
 				return out, err
 			})
 	} else {
-		tool(catalog, "list_connections", "List connections with stored access and stable IDs and, when enabled, pending local approvals. No network access.", true, false,
+		tool(catalog, "list_connections", "List connections with stored access and stable IDs and, when enabled, pending local approvals. No network access."+catalogGuide, true, false,
 			func(ctx context.Context, _ struct{}) (Listing, error) {
 				out, err := p.list(ctx, manage)
 				for i := range out.Connections {

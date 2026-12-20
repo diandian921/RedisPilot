@@ -20,7 +20,9 @@ func Parse(raw string) (Scope, bool) {
 		id, text, _ := strings.Cut(rule, ":")
 		mode := Action(text)
 		u, err := uuid.Parse(id)
-		if err != nil || id != u.String() || out[id] != "" || mode != Inspect && mode != Read && mode != Scan {
+		// Legacy SQLite migrations assigned lowercase 32-hex IDs. Keep the
+		// exact spelling as the key: two distinct IDs never share a grant.
+		if err != nil || (id != u.String() && id != strings.ReplaceAll(u.String(), "-", "")) || out[id] != "" || mode != Inspect && mode != Read && mode != Scan {
 			return Scope{}, false
 		}
 		out[id] = mode

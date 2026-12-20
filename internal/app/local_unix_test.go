@@ -72,7 +72,7 @@ func TestStaleEndpoint(t *testing.T) {
 		check(t, err)
 		check(t, os.WriteFile(filepath.Join(dir, "runtime.json"), raw, 0600))
 	}
-	for _, ver := range []string{"0.3.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.3", "1.0.0-rc.4", "1.0.0-rc.5", "1.0.0-rc.6", "1.0.0-rc.7", "1.0.0-rc.8", "1.0.0-rc.9", "1.0.0", "1.0.1", "1.0.2", "1.1.0", "1.1.1", "1.1.2", version} {
+	for _, ver := range []string{"0.3.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.3", "1.0.0-rc.4", "1.0.0-rc.5", "1.0.0-rc.6", "1.0.0-rc.7", "1.0.0-rc.8", "1.0.0-rc.9", "1.0.0", "1.0.1", "1.0.2", "1.1.0", "1.1.1", "1.1.2", "1.2.0", "1.2.1", version} {
 		e := saved
 		e.Version = ver
 		save(e)
