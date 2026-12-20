@@ -3,7 +3,8 @@ set -eu
 # Disposable container only. Never mount a home, system keyring or database.
 image=${RP_TEST_IMAGE:-local/claude-code-workspace:latest}
 source_container=${RP_TEST_CLAUDE:-cc}
-archive=dist/redispilot-1.0.0-rc.6-linux-amd64.tar.gz
+version=$(python3 -B .verify/release_version.py)
+archive=dist/redispilot-$version-linux-amd64.tar.gz
 test -s "$archive"
 (
   COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C dist "$(basename "$archive")" -C ../.verify shared_claude.cjs claude_matrix.cjs
@@ -18,7 +19,7 @@ test -s "$archive"
   export HOME=$PWD XDG_RUNTIME_DIR=$PWD/run
   mkdir -m700 "$XDG_RUNTIME_DIR"
   tar -ixf -
-  tar xzf redispilot-1.0.0-rc.6-linux-amd64.tar.gz --strip-components=1
+  tar xzf redispilot-*-linux-amd64.tar.gz --strip-components=1
   redis-server --port 0 --save "" --appendonly no --unixsocket "$PWD/r.sock" --requirepass synthetic-linux --daemonize yes
   export REDISCLI_AUTH=synthetic-linux REDISPILOT_SECRET_DEMO=synthetic-linux
   redis-cli -s "$PWD/r.sock" -n 1 SET demo:shared T6-DB1 EX 600 >/dev/null

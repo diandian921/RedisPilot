@@ -1,7 +1,8 @@
 """Execute the two shipped examples verbatim, each under a new HOME."""
+from release_version import VERSION
 import contextlib, json, os, re, subprocess as sp, tempfile
 from pathlib import Path
-archive=next(Path('dist').resolve().glob('redispilot-1.0.0-rc.6-darwin-*.tar.gz'))
+archive=next(Path('dist').resolve().glob(f'redispilot-{VERSION}-darwin-*.tar.gz'))
 for i,client in enumerate(('codex','claude')):
     with tempfile.TemporaryDirectory(dir='/tmp',prefix='q-') as tmp:
         home=Path(tmp)
@@ -10,6 +11,9 @@ for i,client in enumerate(('codex','claude')):
         assert len(blocks)==2
         # Put the exact example's ephemeral directory in the cleanup scope.
         with contextlib.ExitStack() as stack:
+            dest=home/"isolated bin"
+            sp.run(["sh","scripts/install.sh",str(dest)],cwd=tmp,check=True)
+            assert (dest/"redispilot").read_bytes()==(home/"redispilot").read_bytes()
             out=sp.check_output(['sh','-c',blocks[i]],cwd=tmp,env=dict(HOME=tmp,PATH=os.environ['PATH']),text=True,timeout=25)
             _,added,read,plan=out.splitlines()
             p=json.loads(plan)

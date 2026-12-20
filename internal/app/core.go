@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"os"
@@ -117,6 +118,8 @@ func classify(err error) error {
 		return err
 	}
 	var ne net.Error
+	var cert *tls.CertificateVerificationError
+	var handshake tls.RecordHeaderError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return errTimeout
@@ -124,6 +127,10 @@ func classify(err error) error {
 		return errAuth
 	case redis.HasErrorPrefix(err, "NOPERM"):
 		return errACL
+	case errors.As(err, &cert), errors.As(err, &handshake):
+		return errTLS
+	case strings.Contains(err.Error(), "DB index is out of range"):
+		return errDB
 	case errors.Is(err, errBudget):
 		return errBudget
 	}

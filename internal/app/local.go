@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0-rc.6"
+const version = "1.0.0"
 
 var errIdentity = errors.New("local service identity or settings mismatch; verify private state, binary version, permissions and credential environment")
 var errOffline = errors.New("local service offline; start local or use auto")
@@ -33,6 +33,13 @@ type health struct {
 func localCommand(ctx context.Context, dir, cmd string, args []string) error {
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var o localOptions
+	var target, clients string
+	var all bool
+	if cmd == "doctor" {
+		f.StringVar(&target, "name", "", "probe one Redis alias")
+		f.BoolVar(&all, "all", false, "probe all registered Redis targets")
+		f.StringVar(&clients, "clients", "", "check HTTP grant expiry offline")
+	}
 	if cmd == "auto" || cmd == "local" {
 		f.DurationVar(&o.idle, "idle", 5*time.Minute, "auto service idle timeout")
 		f.BoolVar(&o.manage, "manage", false, "enable connection management")
@@ -51,6 +58,18 @@ func localCommand(ctx context.Context, dir, cmd string, args []string) error {
 	}
 	if dir == "" || f.NArg() != 0 {
 		return errInvalid
+	}
+	if cmd == "doctor" && f.NFlag() > 0 {
+		if f.NFlag() != 1 {
+			return errInvalid
+		}
+		if clients != "" {
+			return grantHealth(clients, time.Now())
+		}
+		if !all && !aliasPattern.MatchString(target) {
+			return errInvalid
+		}
+		return targetHealth(ctx, dir, target)
 	}
 	if cmd == "doctor" || cmd == "status" {
 		report, err := diagnose(dir)

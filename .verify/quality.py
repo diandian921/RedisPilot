@@ -21,10 +21,13 @@ FUNCTIONS = {
     "store.go": ("insert", "revise", "drop"),
     "http.go": ("restrict",),
 }
+CORE+=("compare.go",)
 CORE=tuple("internal/app/"+f for f in CORE)+("internal/policy/scope.go","internal/mcp/limit.go","internal/transport/guard.go","internal/credentials/expiry.go")
 FUNCTIONS={"internal/app/"+f:v for f,v in FUNCTIONS.items()}
 # A coverage hit alone says nothing about what the test asserted.
 POLICIES = {
+    "rc8": "TestCollections TestCompareAndRedact TestBatchAccess TestCollectionBoundaries TestBatchQuota",
+    "rc7": "TestFieldAndStrict TestSparseScan TestDoctor TestAuditOutcome",
     "rc6": "TestReaderScope TestAdmission TestStateless20260728 TestBundleProtection",
     "skill": "TestSkillDiscovery TestSkillInstall TestSkillCacheEvidence TestSkillInvalidInput",
     "access": "TestGrantBoundaries TestPolicyBoundaries TestOnceAndPermanent TestMutationSerialization TestCLIProtectedFlow",
@@ -51,28 +54,33 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def read_profile(path, *, zero_profiles=()):
+def read_profile(path, *, zero_profiles=(), suites=1):
     lines = path.read_text().splitlines()
     require(lines and lines[0] == "mode: atomic", f"{path}: expected atomic counters")
-    blocks = {}
-    repeated=set()
+    require(suites > 0, "no test binaries")
+    blocks, copies = {}, {}
+    has_zero = set()
     for line in lines[1:]:
         position, count, hits = line.split()
-        # go test ./... also emits zero profiles for packages with no tests.
-        # Only coalesce a single matching zero block from each such package.
-        if position in blocks and position.split(":")[0] in zero_profiles:
-            n,old=blocks[position]
-            require(position not in repeated and count==str(n) and hits.isdecimal() and (not old or hits=="0"),"conflicting Go profile")
-            repeated.add(position)
-            blocks[position]=(n,old+int(hits))
-            continue
         require(re.fullmatch(r"redispilot/(?:\w+/)*[\w.]+\.go:\d+\.\d+,\d+\.\d+", position)
-                and position not in blocks and count.isdecimal() and hits.isdecimal(),
-                f"{path}: invalid or duplicate block {position}")
-        blocks[position] = int(count), int(hits)
-    expected={pos for pos in blocks if pos.split(":")[0] in zero_profiles}
-    require(expected==repeated and {pos.split(":")[0] for pos in repeated}==set(zero_profiles),
-            "incomplete extra Go zero profile")
+                and count.isdecimal() and hits.isdecimal(), f"{path}: invalid block {position}")
+        n, old = blocks.get(position, (int(count), 0))
+        require(n == int(count), f"{path}: conflicting statement count at {position}")
+        blocks[position] = n, old + int(hits)
+        copies[position] = copies.get(position, 0) + 1
+        if int(hits) == 0:
+            has_zero.add(position)
+    # Each test binary contributes one full -coverpkg=./... profile.
+    # No-test packages contribute one extra all-zero copy of their own blocks.
+    seen = set()
+    for pos, count in copies.items():
+        name = pos.split(":")[0]
+        extra = name in zero_profiles
+        require(count == suites + int(extra), f"{path}: wrong block multiplicity at {pos}")
+        if extra:
+            require(pos in has_zero, f"{path}: missing zero counter at {pos}")
+            seen.add(name)
+    require(seen == set(zero_profiles), "incomplete extra Go zero profile")
     require(any(n and hits for n, hits in blocks.values()), f"{path}: no covered statements")
     return blocks
 
@@ -132,13 +140,33 @@ def go_suite(out, name, tagged):
     verify_tests(passed, tagged)
     (out / (name + ".tests")).write_text("\n".join(sorted(passed)) + "\n")
     print(name, sum("/" not in t for t in passed), "top-level tests passed", flush=True)
-    # Fail closed if a no-test package gains tests or changes its file set.
-    zeros={"redispilot/main.go"} | {"redispilot/internal/"+name for name in (
-        "credentials/expiry.go","mcp/limit.go","policy/scope.go","redis/budget.go",
-        "setup/bundle.go","transport/guard.go")}
-    for file in zeros:
-        require(not any((ROOT/file.split("/",1)[1]).parent.glob("*_test.go")), "unexpected test package")
-    return read_profile(profile,zero_profiles=zeros)
+    # Match the suite's build tags. Files with only types/constants have
+    # no blocks. Full block parity is also checked against the instrumented binary.
+    return test_profile(profile, tagged)
+
+
+def test_profile(profile, tagged):
+    packages = sp.check_output(["go", "list", "-race", "-json"] +
+                               (["-tags=keychaintest"] if tagged else []) + ["./..."],
+                               cwd=ROOT, text=True)
+    candidates, suites = profile_layout(packages)
+    covered_files = {line.split(":", 1)[0] for line in profile.read_text().splitlines()[1:]}
+    return read_profile(profile, zero_profiles=candidates & covered_files, suites=suites)
+
+
+def profile_layout(packages):
+    result, suites = set(), 0
+    decoder = json.JSONDecoder()
+    while packages.strip():
+        packages = packages.lstrip()
+        pkg, end = decoder.raw_decode(packages)
+        packages = packages[end:]
+        if pkg.get("TestGoFiles") or pkg.get("XTestGoFiles"):
+            suites += 1
+        else:
+            for key in ("GoFiles", "CgoFiles"):
+                result.update(pkg["ImportPath"] + "/" + name for name in pkg.get(key, []))
+    return result, suites
 
 
 def instrumented(out):

@@ -1,4 +1,5 @@
-"""Verify recovery using isolated state and the current / six previous Mac builds."""
+"""Verify recovery using isolated state and the current / seven previous Mac builds."""
+from release_version import VERSION
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import time
 
 BIN = Path("bin/redispilot").resolve()
 PREVIOUS = {
+    "1.0.0-rc.6": "772dd0e5ecb85ed7b2cd31fc97a9a3aacf4c46174adb58e4234fba955d2299b4",
     "1.0.0-rc.5": "7d7c9ed6218fb2136b882276e57698a3c297352ad40064dc079cee33c44ecd63",
     "1.0.0-rc.4": "f9641b5d5e3652a3c3e345a29bfbe757e03116629bd7bf82b091ca1992595f97",
     "1.0.0-rc.3": "c81d967c373cb2825c2a10c4eee079aa3c264cf6165326387e1898e9d67f0c03",
@@ -50,7 +52,7 @@ def exercise(root, version, first, clean):
             time.sleep(.02)
         assert (state / "rp.sock").is_socket() and proc.poll() is None
         assert json.loads((state / "runtime.json").read_text())["Version"] == version
-        if version in PREVIOUS:
+        if version != VERSION:
             assert cli("auto", "-manual").returncode != 0
             assert proc.poll() is None
         if clean:
@@ -77,7 +79,7 @@ def exercise(root, version, first, clean):
             line = proxy.stdout.readline()
             assert line, "new proxy failed to start"
             info = json.loads(line)["result"]["serverInfo"]
-            assert info["version"] == "1.0.0-rc.6"
+            assert info["version"] == VERSION
             proxy.stdin.close()
             assert proxy.wait(6) == 0
         finally:
@@ -89,13 +91,13 @@ def exercise(root, version, first, clean):
             break
         time.sleep(.025)
     assert not (state / "rp.sock").exists()
-    print(version, "clean" if clean else "crash", "-> RC6 handshake and idle exit OK")
+    print(version, "clean" if clean else "crash", "-> candidate handshake and idle exit OK")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="rp-up-") as tmp:
         root = Path(tmp)
-        exercise(root, "1.0.0-rc.6", BIN, False)
+        exercise(root, VERSION, BIN, False)
         for version in PREVIOUS:
             old = unpack(version, root)
             for clean in (True, False):

@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#安装">安装</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用手册</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.0.0-rc.6</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
+  <a href="CANDIDATE.md"><code>v1.0.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
 </p>
 
 # RedisPilot
@@ -21,7 +21,9 @@
 
 ## 安装
 
-当前提供 [RC6 源码](CANDIDATE.md)，尚未发布预编译安装包。以下命令适用于 macOS 和 Linux。准备 Git 和 Go，项目使用 Go 1.26.12 工具链。macOS 钥匙串需要启用 cgo 并安装本机编译工具。
+需要安装到 ~/.local/bin 时，可以在源码或已解压的安装包根目录运行 sh scripts/install.sh。已有同名程序时会停止。下文按源码目录演示。
+
+可从源码构建，也可以使用已校验的[本地安装包](QUICKSTART.md)。以下命令适用于 macOS 和 Linux。准备 Git 和 Go，项目使用 Go 1.26.12 工具链。macOS 钥匙串需要启用 cgo 并安装本机编译工具。
 
 ```sh
 git clone https://github.com/diandian921/RedisPilot.git
@@ -100,8 +102,8 @@ flowchart LR
 | 工具 | 用途 | 需要注意 |
 | --- | --- | --- |
 | `list_connections` | 查看可用连接、DB 和前缀 | 不探测 Redis 是否在线 |
-| `inspect` | 检查类型、TTL、String 字节数或 Hash 字段数 | 不返回值，长度不等于内存占用 |
-| `read` | 分页读取 String、Hash 或指定字段 | 可能返回敏感内容 |
+| `inspect` | 对比最多 16 个指定键的类型、TTL 和长度 | 不返回值，长度不等于内存占用 |
+| `read` | 分页读取 String、Hash、List、Set、ZSet 和 Stream | 可能返回敏感内容 |
 | `scan` | 按字面前缀分页找键 | 一页为空时仍要检查 `truncated` |
 
 ## Agent Skill
@@ -131,9 +133,16 @@ bin/redispilot skill -out "$skills_root"
 
 [快速开始与卸载](QUICKSTART.md) · [部署与使用](docs/guide.md) · [测试与打包](docs/verification.md) · [兼容性](CANDIDATE.md) · [安全反馈](SECURITY.md)
 
-**已完成**　RC6 支持多实例查询、客户端共享、按连接授权和 Skill 按需加载。已验证 Intel Mac 和 Linux 容器。Windows 仅完成交叉构建和静态检查。
+**已完成**　1.0 支持多实例查询、客户端共享、按连接授权和 Skill 按需加载。已验证 Intel Mac 和 Linux 容器。Windows 仅完成交叉构建和静态检查。
 
-**正式发布前待定**　许可证、补丁授权和二进制分发方式。尚未确定发布日期。
+[更新记录](CHANGELOG.md) · [路线图](ROADMAP.md)
+
+若已登记 blue 和 green，以下命令可对比同名键的元数据，并单独探测 blue。首项结果位于顶层，其他结果按输入顺序放入 also。
+
+~~~sh
+bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile
+bin/redispilot doctor -name blue
+~~~
 
 ## 开发与贡献
 

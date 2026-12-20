@@ -1,7 +1,8 @@
 """Run a local-only formula in a disposable copy of Homebrew, never in the real prefix."""
+from release_version import VERSION
 import hashlib, json, os, shutil, subprocess as sp, tempfile
 from pathlib import Path
-archive=next(Path('dist').resolve().glob('redispilot-1.0.0-rc.6-darwin-*.tar.gz'))
+archive=next(Path('dist').resolve().glob(f'redispilot-{VERSION}-darwin-*.tar.gz'))
 sha=hashlib.sha256(archive.read_bytes()).hexdigest()
 src=Path(sp.check_output(['brew','--repository'],text=True).strip())
 with tempfile.TemporaryDirectory(dir='/tmp',prefix='rpb-') as tmp:
@@ -16,11 +17,11 @@ with tempfile.TemporaryDirectory(dir='/tmp',prefix='rpb-') as tmp:
   desc "Local RedisPilot candidate"
   homepage "https://example.invalid/redispilot"
   url "{archive.as_uri()}"
-  version "1.0.0-rc.6"
+  version "{VERSION}"
   sha256 "{sha}"
   def install
     bin.install "redispilot"
-    pkgshare.install "skills", "docs", "examples", "packaging", "README.md", "README.en.md", "README.zh-CN.md", "QUICKSTART.md", "CANDIDATE.md", "CONTRIBUTING.md", "SECURITY.md", "third-party"
+    pkgshare.install "CHANGELOG.md", "ROADMAP.md", "skills", "docs", "examples", "packaging", "README.md", "README.en.md", "README.zh-CN.md", "QUICKSTART.md", "CANDIDATE.md", "CONTRIBUTING.md", "SECURITY.md", "third-party"
   end
 end
 ''')

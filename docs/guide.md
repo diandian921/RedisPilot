@@ -111,7 +111,7 @@ bin/redispilot -dir "$state" http -clients "$state/clients" -manage
 
 第四列可指定 RFC3339 截止时间。reader 第五列为逗号分隔的稳定 ID 授权，例如 `<UUID>:inspect,<UUID>:read`。从可信主机 CLI list 取 ID。inspect 只看元数据，read 另可读值，scan 再增加枚举，均受原前缀约束。未列出的连接与同名重建的连接不可见。reader 清单仅有 name、db、prefix 和 operations。三列或四列不限制连接。管理与写删身份仍供受信任的全域操作员使用。部署工具在源码的 scripts/ 目录，默认创建带期限和范围的 reader。
 
-工具调用按服务端进程和身份计数，每分钟 240 点，每个别名 120 点，scan 花费 5 点，其他调用含清单各 1 点。可用 `-audit` 在标准错误记录时间、客户端别名、工具及限流放行结果。该记录不反映业务操作是否成功。HTTP 同时支持 2025-11-25 会话和 2026-07-28 无会话请求。无会话 HTTP 不允许依赖会话的交互确认。每个身份的游标和限额跨请求共享。
+工具调用按服务端进程和身份计数，每分钟 240 点，每个别名 120 点，scan 每次调用 5 点，内部每追加一次扫描另计 5 点。inspect 按目标逐项计 1 点，其他调用各 1 点。-audit 在标准错误记录时间、客户端别名、工具、准入结果、执行状态和耗时。pending 表示等待确认，unknown 表示写入结果未知，不能自动重试。HTTP 同时支持 2025-11-25 会话和 2026-07-28 无会话请求。无会话 HTTP 不允许依赖会话的交互确认。每个身份的游标和限额跨请求共享。
 
 通过受保护的渠道只给客户端分发自己的令牌。不要共享整个文件、Redis 密码、数据库或钥匙串。
 
@@ -182,14 +182,30 @@ Skill 覆盖整键消失、Hash 字段缺失与空值、过期竞态、受限接
 
 | 候选 | 访问边界 | RC5 决定 |
 | --- | --- | --- |
-| inspect | 固定 DB、授权前缀、单个精确键 | 沿用类型、剩余 TTL、String 字节数或 Hash 字段数。禁止用长度推断驻留内存 |
+| inspect | 固定 DB、授权前缀、逐项指定键 | 类型、剩余 TTL、String 字节数或集合元素数。禁止用长度推断驻留内存 |
 | scan | 匹配前缀，底层游标仍遍历键空间 | 仅用于获准的窄范围探索，禁止将其作为热键排行或全库体检 |
 | [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/) | 单键估算涉及采样开销 | 暂不开放。未来需独立授权、固定有限采样、超时、并发上限和审计，禁止全采样或自动降级到正文 |
 | [INFO](https://redis.io/docs/latest/commands/info/) 与 [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/) | 实例级信息超出前缀范围，慢日志可能含命令参数 | 不授予 reader。由运维在受控平台按时间窗提供去标识的聚合指标 |
 
-RC6 沿用这些只读边界。无权访问时停止，不能借用其他连接。一次客户端超时无法定位服务端瓶颈。
+1.0 沿用这些只读边界。无权访问时停止，不能借用其他连接。一次客户端超时无法定位服务端瓶颈。
 
 纯 MCP 调用不依赖 Skill。更换接入方式前检查同一客户端是否已有同名 Skill。插件测试和安装不应改动在用连接。
+
+## 诊断和对比
+
+~~~sh
+redispilot doctor -name sample
+redispilot doctor -all
+redispilot doctor -clients /path/to/private/clients
+redispilot inspect -name sample -key demo:one -also sample=demo:two -also staging=demo:one
+redispilot read -name sample -key demo:events -pages 3 -strict -redact
+~~~
+
+- 无参数 doctor 仍检查本地共享服务。-name 或 -all 使用独立连接，检查凭据、连接、配置的 TLS 与 DB 以及 PING 能否执行。elapsed_ms 包含连接开销。PING 成功不能证明可读具体键。-clients 离线检查指定身份文件，仅报告客户端别名和期限，七天内提示 expires_soon，到期返回非零。
+- MCP inspect 可附加 "also": [{"name":"staging","key":"demo:one"}]。首项在顶层，追加项按顺序返回 also。每次最多 16 项，总超时 5 秒。逐项校验授权、别名、前缀和配额，任何失败均不返回部分结果。只取类型、TTL 与长度。不存在返回 none。没有新增集合长度命令的 ACL 时可能缺少长度。跨目标结果不是事务快照。
+- read 的 List、Set 和 ZSet 返回 items，最多 16 项、原始数据及分数合计不超过 2048 字节。ZSet score 为文本。Stream 每页一条，返回 stream_id 与有序 entries，最多 16 对，保留重复字段。二进制值看 base64 标记。超限元素报错。List 按索引，ZSet 按排名，Set 按 SSCAN，Stream 按 ID 续读。并发修改时可能跳项或重复。对应命令为 LLEN/LRANGE、SCARD/SSCAN、ZCARD/ZRANGE、XLEN/XRANGE。只有需要时才授予相应读取命令。
+- 显式空 field 会被拒绝。省略 field 才分页读 Hash。scan 每页尝试最多 8 轮 COUNT 64，100 毫秒后不再追加。空页仍需检查 truncated。CLI -strict 在页数耗尽且仍有后续时返回非零，之前输出的 JSONL 仍有效。
+- CLI read 和 scan 的 -redact 或 MCP 的 redact=true 只返回计数和分页元数据。CLI list -redact 只列 DB、权限和 TLS。脱敏不改变授权，也不会隐藏请求参数、历史命令或发给客户端的输入。仅需元数据时优先使用 inspect。
 
 ## 边界
 

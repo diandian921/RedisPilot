@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	admission "redispilot/internal/mcp"
 	"strings"
 	"sync"
 	"time"
@@ -38,15 +39,19 @@ type Entry struct {
 	Base64 bool   `json:"base64,omitempty"`
 }
 type Page struct {
-	Type      string   `json:"type,omitempty"`
-	Length    *int64   `json:"length,omitempty"`
-	TTL       *int64   `json:"ttl_ms,omitempty"`
-	Keys      []string `json:"keys,omitempty"`
-	Value     *string  `json:"value,omitempty"`
-	Base64    bool     `json:"base64,omitempty"`
-	Entries   []Entry  `json:"entries,omitempty"`
-	Truncated bool     `json:"truncated"`
-	Cursor    string   `json:"cursor,omitempty"`
+	Also          []Metadata `json:"also,omitempty"`
+	Items         []Item     `json:"items,omitempty"`
+	StreamID      string     `json:"stream_id,omitempty"`
+	RedactedCount *int       `json:"redacted_count,omitempty"`
+	Type          string     `json:"type,omitempty"`
+	Length        *int64     `json:"length,omitempty"`
+	TTL           *int64     `json:"ttl_ms,omitempty"`
+	Keys          []string   `json:"keys,omitempty"`
+	Value         *string    `json:"value,omitempty"`
+	Base64        bool       `json:"base64,omitempty"`
+	Entries       []Entry    `json:"entries,omitempty"`
+	Truncated     bool       `json:"truncated"`
+	Cursor        string     `json:"cursor,omitempty"`
 }
 
 type scope struct{ revision, kind, key, field string }
@@ -114,8 +119,14 @@ func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 		if err != nil {
 			return Page{}, err
 		}
-		if len(pos.pending) == 0 {
-			pos.pending, pos.next, err = c.Scan(ctx, pos.next, in.Prefix+"*", pageItems).Result()
+		// COUNT is advisory. Keep the cursor at the first unvisited slot on
+		// time or quota exhaustion, even after an entirely empty batch.
+		until := time.Now().Add(100 * time.Millisecond)
+		for i := 0; len(pos.pending) == 0 && i < 8; i++ {
+			if i > 0 && (pos.next == 0 || time.Now().After(until) || !admission.More(ctx, in.Name, "scan")) {
+				break
+			}
+			pos.pending, pos.next, err = c.Scan(ctx, pos.next, in.Prefix+"*", 64).Result()
 			if err != nil {
 				return Page{}, classify(err)
 			}
@@ -182,10 +193,21 @@ func (p *pilot) inspect(ctx context.Context, in KeyInput) (Page, error) {
 			n, err = c.StrLen(ctx, in.Key).Result()
 		case "hash":
 			n, err = c.HLen(ctx, in.Key).Result()
+		case "list":
+			n, err = c.LLen(ctx, in.Key).Result()
+		case "set":
+			n, err = c.SCard(ctx, in.Key).Result()
+		case "zset":
+			n, err = c.ZCard(ctx, in.Key).Result()
+		case "stream":
+			n, err = c.XLen(ctx, in.Key).Result()
 		default:
 			return out, nil
 		}
 		if err != nil {
+			if kind != "hash" && kind != "string" && classify(err) == errACL {
+				return out, nil
+			}
 			return Page{}, classify(err)
 		}
 		out.Length = &n
@@ -219,7 +241,7 @@ func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
 			return Page{Type: kind}, nil
 		case "string":
 			if in.Field != "" {
-				return Page{}, errors.New("field requires a Hash")
+				return Page{}, errFieldType
 			}
 			offset := int64(pos.next)
 			v, err := c.GetRange(ctx, in.Key, offset, offset+chunk).Result()
@@ -238,8 +260,13 @@ func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
 			return p.pages.finish(Page{Type: kind, Value: &text, Base64: binary}, pos), nil
 		case "hash":
 			return p.readHash(ctx, c, in, pos)
+		case "list", "set", "zset", "stream":
+			if in.Field != "" {
+				return Page{}, errFieldType
+			}
+			return p.collection(ctx, c, in.Key, pos)
 		default:
-			return Page{}, errors.New("only String and Hash are supported")
+			return Page{}, errors.New("unsupported Redis type")
 		}
 	})
 }

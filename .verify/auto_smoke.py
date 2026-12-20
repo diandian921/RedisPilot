@@ -1,4 +1,5 @@
 """T7. Run only in a private directory with a temporary Redis and real pipes."""
+from release_version import VERSION
 import contextlib, json, os, select, signal, subprocess as sp, tempfile, time
 from pathlib import Path
 
@@ -38,7 +39,7 @@ with tempfile.TemporaryDirectory(dir="/tmp",prefix="rpa-") as root, contextlib.E
     def connect(p):
         send(p,"initialize",dict(protocolVersion="2025-11-25",capabilities={},clientInfo=dict(name="test",version="1")))
         out=response(p)
-        assert out["serverInfo"]["version"]=="1.0.0-rc.6"
+        assert out["serverInfo"]["version"]==VERSION
         send(p,"notifications/initialized",{},None)
         return out
     def read(p):

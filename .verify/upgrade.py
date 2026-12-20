@@ -44,7 +44,7 @@ def run(root,stack,version):
         assert "redispilot" not in path.read_text() and "untouched" in path.read_text()
         assert cli(BIN,*args,"-remove")["change"]=="unchanged"
         read(BIN)
-        print(client,version,"-> RC6 -> previous -> RC6 uninstall retained DB and unrelated entries")
+        print(client,version,"-> candidate -> previous -> candidate uninstall retained DB and unrelated entries")
     state=root/"legacy"; state.mkdir(mode=0o700)
     db=state/"redispilot.db"
     db.touch(mode=0o600)

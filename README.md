@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#installation">Installation</a> · <a href="#quickstart">Quickstart</a> · <a href="docs/guide.md">User guide (中文)</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.0.0-rc.6</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
+  <a href="CANDIDATE.md"><code>v1.0.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
 </p>
 
 # RedisPilot
@@ -21,7 +21,7 @@ The same key, `demo:profile`, might exist in both development and staging. Give 
 
 ## Installation
 
-Build from [RC6 source](CANDIDATE.md). There are no published binary releases yet. On macOS or Linux, install Git and Go. The project uses the Go 1.26.12 toolchain. macOS Keychain support requires cgo and local build tools.
+Build from source or use a [verified archive](QUICKSTART.md#english-quick-start) if available. On macOS or Linux, install Git and Go. The project uses the Go 1.26.12 toolchain. macOS Keychain support requires cgo and local build tools.
 
 ```sh
 git clone https://github.com/diandian921/RedisPilot.git
@@ -29,7 +29,7 @@ cd RedisPilot
 go build -o bin/redispilot .
 ```
 
-Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
+For a separate local installation, run `sh scripts/install.sh` from the source or extracted archive. It installs under ~/.local/bin and refuses to overwrite an existing executable. Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
 
 ## Quickstart
 
@@ -100,8 +100,8 @@ Four tools are available by default. Pass a connection name to each key lookup.
 | Tool | Purpose | What to expect |
 | --- | --- | --- |
 | `list_connections` | List visible names, DBs and prefixes | Does not check connectivity |
-| `inspect` | Get type, TTL, String byte length or Hash field count | Returns no values. Length does not measure memory use |
-| `read` | Page through a String or Hash, or fetch one field | May return sensitive content |
+| `inspect` | Compare type, TTL and size across up to 16 explicit keys | Returns no values. Length does not measure memory use |
+| `read` | Read String, Hash, List, Set, ZSet or Stream pages | May return sensitive content |
 | `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
 
 ## Agent Skill
@@ -131,9 +131,18 @@ When using a local copy, include `-no-skill` in the `setup` command above to avo
 
 [Quick start and removal](QUICKSTART.md#english-quick-start) · [User guide (中文)](docs/guide.md) · [Tests and packaging (中文)](docs/verification.md) · [Compatibility (中文)](CANDIDATE.md) · [Security reports](SECURITY.md)
 
-**Available in RC6** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
+**Available in 1.0** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
 
-**Open release decisions** — Licensing, patch contributions and binary distribution. There is no scheduled release date.
+[Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+
+Compare metadata without fetching values. The first result is at the top level. Additional results follow input order in the also array.
+
+~~~sh
+bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile
+bin/redispilot doctor -name blue
+~~~
+
+Use the above with your own registered aliases. Add -strict to read or scan to fail on an incomplete final page. Add -redact to list, read or scan before sharing diagnostic output. Redaction still requires normal access and does not protect command history.
 
 ## Development and contributions
 

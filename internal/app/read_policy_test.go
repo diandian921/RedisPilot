@@ -61,10 +61,10 @@ func TestReadEncodingAndLimits(t *testing.T) {
 	check(t, c.LPush(ctx, list.Key, "one").Err())
 	info, err := p.inspect(ctx, list)
 	check(t, err)
-	if info.Type != "list" || info.Length != nil {
+	if info.Type != "list" || info.Length == nil || *info.Length != 1 {
 		t.Fatal(info)
 	}
-	if _, err = p.read(ctx, Read{KeyInput: list}); err == nil || !strings.Contains(err.Error(), "supported") {
+	if page, err := p.read(ctx, Read{KeyInput: list}); err != nil || len(page.Items) != 1 || page.Items[0].Value != "one" {
 		t.Fatal(err)
 	}
 	big := KeyInput{r.Name, "d:hash"}

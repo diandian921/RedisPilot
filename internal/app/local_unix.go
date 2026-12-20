@@ -133,8 +133,16 @@ func loadEndpoint(dir string, retiring bool) (endpoint, error) {
 	}
 	// Only the exclusive owner may retire known, wire-compatible stale
 	// records. A live handshake always requires this exact version.
-	if e.Version != version && !(retiring && (e.Version == "0.3.0" || e.Version == "1.0.0-rc.1" || e.Version == "1.0.0-rc.2" || e.Version == "1.0.0-rc.3" || e.Version == "1.0.0-rc.4" || e.Version == "1.0.0-rc.5")) {
-		return endpoint{}, errIdentity
+	if e.Version != version {
+		if !retiring {
+			return endpoint{}, errIdentity
+		}
+		switch e.Version {
+		case "0.3.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.3", "1.0.0-rc.4",
+			"1.0.0-rc.5", "1.0.0-rc.6", "1.0.0-rc.7", "1.0.0-rc.8", "1.0.0-rc.9":
+		default:
+			return endpoint{}, errIdentity
+		}
 	}
 	return e, nil
 }

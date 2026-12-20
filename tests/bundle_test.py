@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile,subprocess as sp,sys,os
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/".verify"))
-from recovery import BIN,unpack
+from recovery import BIN,unpack,VERSION
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     old=unpack("1.0.0-rc.5",root)
@@ -14,9 +14,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run(old)
     assert "installed=1.0.0-rc.5" in run(BIN,"-action","check")
     run(BIN,ok=False)
-    for action,ver in [("update","6"),("rollback","5"),("update","6")]:
+    for action,ver in [("update",VERSION),("rollback","1.0.0-rc.5"),("update",VERSION)]:
         run(BIN,"-action",action)
-        assert "installed=1.0.0-rc."+ver in run(BIN,"-action","check")
+        assert "installed="+ver in run(BIN,"-action","check")
         assert len(list(dest.rglob("SKILL.md")))==1
     for p in Path("skills/redispilot").rglob("*.md"):
         assert (dest/p.relative_to("skills")).read_bytes()==p.read_bytes()
@@ -25,4 +25,4 @@ with tempfile.TemporaryDirectory() as tmp:
     for action in ["rollback","update"]:
         run(BIN,"-action",action,ok=False)
         assert custom.read_text()=="custom"
-print("PASS RC5 -> RC6 -> RC5 -> RC6, six files, custom edits preserved")
+print("PASS RC5 -> candidate -> RC5 -> candidate, six files, custom edits preserved")

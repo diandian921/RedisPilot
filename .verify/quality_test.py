@@ -34,6 +34,29 @@ class GateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     q.read_profile(path)
 
+    def test_build_specific_packages(self):
+        stream = ('{"ImportPath":"m/a","GoFiles":["a.go","b.go"]}'
+                  '{"ImportPath":"m/b","GoFiles":["b.go"],"TestGoFiles":["b_test.go"]}'
+                  '{"ImportPath":"m/c","GoFiles":["c.go"],"XTestGoFiles":["c_test.go"]}')
+        self.assertEqual(q.profile_layout(stream), ({"m/a/a.go", "m/a/b.go"}, 2))
+
+    def test_two_test_packages(self):
+        a = "redispilot/main.go"
+        row = a + ":1.1,1.2 2 "
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile"
+            for hits in ("12", "012"):
+                path.write_text("mode: atomic\n" + "".join(row + h + "\n" for h in hits))
+                zeros = {a} if len(hits) == 3 else set()
+                data = q.read_profile(path, zero_profiles=zeros, suites=2)
+                self.assertEqual(list(data.values()), [(2, 3)])
+                self.assertEqual(q.score(data), (2, 2))
+            for lines in ([row+"1"], [row+"1", row+"2", row+"0"],
+                          [row+"0", row.replace(" 2 ", " 3 ")+"1"]):
+                path.write_text("mode: atomic\n" + "\n".join(lines) + "\n")
+                with self.assertRaises(ValueError):
+                    q.read_profile(path, suites=2)
+
     def test_package_profiles(self):
         file="redispilot/main.go"
         line=file+":1.1,1.2 1 "

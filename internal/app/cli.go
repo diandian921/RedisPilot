@@ -77,7 +77,8 @@ func run(ctx context.Context, args []string) error {
 	var c Connection
 	var d deployment
 	var network httpConfig
-	var readOnly bool
+	var readOnly, strict, redact bool
+	var also []KeyInput
 	var outDir, source, skillAction string
 	var pages int
 	var env, key, field, cursor string
@@ -102,7 +103,7 @@ func run(ctx context.Context, args []string) error {
 		if cmd == "http" {
 			network.flags(f)
 		}
-		f.BoolVar(&d.audit, "audit", false, "log tool admission only to stderr")
+		f.BoolVar(&d.audit, "audit", false, "log tool outcome and duration to stderr")
 		f.BoolVar(&d.noSkill, "no-skill", false, "disable Skill publication when installed locally")
 		f.BoolVar(&d.interactive, "interactive", false, "trust client form elicitation for human approval")
 		f.BoolVar(&d.manage, "manage", false, "expose local connection management")
@@ -143,10 +144,32 @@ func run(ctx context.Context, args []string) error {
 		global.Usage()
 		return errInvalid
 	}
+	if cmd == "inspect" {
+		f.Func("also", "additional alias=key to compare (repeat up to 15 times)", func(raw string) error {
+			name, k, ok := strings.Cut(raw, "=")
+			if !ok || len(also) >= 15 {
+				return errInvalid
+			}
+			also = append(also, KeyInput{name, k})
+			return nil
+		})
+	}
+	if cmd == "list" || cmd == "scan" || cmd == "read" {
+		f.BoolVar(&redact, "redact", false, "omit identifiers and content from output")
+	}
 	if cmd == "scan" || cmd == "read" {
+		f.BoolVar(&strict, "strict", false, "fail if the last emitted page is incomplete")
 		f.IntVar(&pages, "pages", 1, "maximum JSONL pages (1 to 512)")
 	}
 	if err = f.Parse(args); err != nil {
+		return err
+	}
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "field" && field == "" {
+			err = errors.New("field must be nonempty when specified")
+		}
+	})
+	if err != nil {
 		return err
 	}
 	if f.NArg() != 0 || *dir == "" || (cmd != "serve" && cmd != "http" && cmd != "export" && cmd != "list" && cmd != "skill" && !aliasPattern.MatchString(c.Name)) {
@@ -200,6 +223,10 @@ func run(ctx context.Context, args []string) error {
 		items, err := p.list(ctx, false)
 		return emit(exportConnections(items.Connections), err)
 	case "list":
+		if redact {
+			rows, e := p.active(ctx)
+			return emit(maskedCatalog(rows), e)
+		}
 		return emit(p.list(ctx, true))
 	case "approve", "add", "import":
 		var value string
@@ -237,7 +264,7 @@ func run(ctx context.Context, args []string) error {
 	case "remove":
 		return emit(p.remove(ctx, id))
 	case "inspect":
-		return emit(p.inspect(ctx, KeyInput{c.Name, key}))
+		return emit(p.compare(ctx, Inspect{KeyInput{c.Name, key}, also}))
 	case "read", "scan":
 		// Cursors belong to one process. Bound the whole CLI request too.
 		if pages < 1 || pages > 512 {
@@ -257,9 +284,12 @@ func run(ctx context.Context, args []string) error {
 			}
 			cursor = out.Cursor
 			out.Cursor = ""
-			if err = emit(out, nil); err != nil || cursor == "" {
+			if err = emit(out.mask(redact), nil); err != nil || cursor == "" {
 				return err
 			}
+		}
+		if strict {
+			return errors.New("result truncated; raise -pages or narrow the query")
 		}
 		return nil
 	}
