@@ -1,0 +1,64 @@
+# RedisPilot 1.0.0-rc.6 · 本地验收清单
+
+本仓库公开 RC6 源码。候选二进制仅供隔离评估，未作为 GitHub Release 发布，未签名或公证。项目许可证和补丁授权方式尚未确定。
+
+## RC6 边界与交付
+
+- main.go 作为命令入口，internal/app 负责命令与业务编排，按职责抽出 mcp、policy、registry、credentials、transport、redis、setup。skills/redispilot 保留唯一正文和五个参考页。
+- 自动检查 reader 最小清单、过期与即时撤权、同名重建拒绝、两级限流、跨身份游标、双协议、原版 RC5 Skill 升级回退、两端插件加载及离线答复反例。
+- 真实模型评测使用结构化事实与受限措辞，不能代表任意开放式回答都安全。个人配置和站点映射不随包分发。
+
+## RC5 Skill 专项
+
+- 仅一份 redispilot。自动门槛覆盖协议发现、正文摘要、关闭发布、安装冲突、精确四工具及缺键、缺字段、空值区分。旧版恢复加入 RC4。
+- 自动验收不调用付费模型。真实模型单列验收，使用隔离目录、合成数据和新会话，记录主动加载正文、后续工具参数及结果。测试接入方式与常驻服务分开记录。
+- [只读诊断评估](README.md#只读性能诊断评估)说明权限边界，不增加实例级工具。
+
+## 沿用 RC4 质量门槛
+
+- 入口为 `sh .verify/accept.sh`。默认与临时钥匙串 Go 测试各 85%，跨进程合并 90%，核心文件及指定函数逐项 95%。不按展示值舍入。范围和环境要求见 README。
+- 覆盖凭据写入失败、轮换回滚及清理失败，数据库损坏与迁移中断，审批容量及版本变化，WATCH 并发修改，写锁竞争，HTTP 身份和本机共享生命周期。关键场景须单独通过。
+- 完整验收要求本次 dist/acceptance.* 内的 PASS。跨进程计数来自隔离测试构建，发布归档另跑双端矩阵。未将 Windows 实机及真人审批计入。
+
+## RC3 回归范围
+
+- setup 检查并发保存、排他创建、孤立托管标记、近上限的空卸载和旧版超限条目恢复。见 setup_test.go。
+- 慢写期间独立读取其他实例，验证排队取消、撤权前后版本及 Redis 读取权限错误。见 isolation_test.go。
+- Claude 三种模式均在持久授权撤销后以当前版本再次调用删除，检查明确拒绝及原值保留。见 .verify/linux_smoke.sh。
+
+## 既有回归
+
+- 安装与卸载核对托管区外的 TOML 属性和输出大小。DB 使用十进制表示，含前导零。
+- 复核读取期间过期的字符串与 Hash。慢凭据按引用合并，查询可独立超时，移除后的旧池定期清理。固定 RESP2 目标跳过维护通知的自动端点探测。
+- 升级恢复覆盖 0.3.0、RC1、RC2、RC3 和 RC4 正常退出与异常退出，验证新版本的 MCP 初始化。拒绝接管运行中的异版本服务及无法核实的套接字。
+- 在工程根目录执行 `go test -race -count=1 ./...` 和 `python3 -B .verify/recovery.py` 复验。跨版本脚本依赖六份旧版 Mac 归档。完整矩阵见 README。
+
+## 兼容范围
+
+| 主机与客户端 | 独立 serve | 自动共享 auto | 常驻 http |
+|---|---|---|---|
+| Intel Mac，Codex CLI 0.172.0 app-server | 读取、模拟单次同意与拒绝、重连 | 同左，另测空闲回收 | 同左，使用临时 CA 的 HTTPS |
+| Debian 12 amd64 容器，Claude Code 2.1.350 无交互 | 读取、无批准时拒绝、持久授权后重连执行、撤权重连后拒绝 | 同左，另测空闲回收 | 同左，测试容器内回环 HTTP |
+| Mac 上 Codex 与容器内 Claude Code | 分别启动 | 不跨容器发现 | 不同身份共享 HTTPS 服务，添加、读取、移除和再次拒绝 |
+| Windows amd64 | 仅构建 | 未提供 | 仅构建 |
+
+两款客户端均使用真实 MCP 通道和虚构数据。Codex 的表单应答由测试程序生成。Claude Code 的模型选择由本地程序模拟，授权来自独立测试管理员对临时连接的单独操作，随后撤销。未验证真人点击、Claude 的交互表单或生产账号。未验证体系结构和其他客户端版本不列入支持范围。
+
+- 默认独立运行，自动共享须明确启用。三列和四列 HTTP 身份可读全部已启用目标。五列 reader 按稳定 ID 授权，限同一信任组使用。权限上限、显式只读、按连接授权及 Redis ACL 仍有效。
+- macOS 临时钥匙串和 Linux Secret Service 在隔离环境验证。无桌面时优先使用受控环境引用。Windows 文件权限、SQLite 路径和 Credential Manager 需实机验证。
+- 本轮升级回退覆盖 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4、1.0.0-rc.5、当前候选和虚构的旧格式数据库。配置回退不会恢复已删除的外部凭据或改写 Redis 数据。卸载和数据清理见 [双语快速开始](QUICKSTART.md)。
+- 采用 Go 1.26.12 构建。发行包内的 third-party/inventory.json 列出该二进制实际链接的 Go 模块、版本、校验值和授权文件名，目录中附原文。许可证字段为初步归类，有附加条款时以原文为准。特别关注 Go MCP SDK 的 MIT 与 Apache-2.0 过渡，以及 modernc 所附第三方说明。系统库和运行环境不作为随包模块分发。
+- [安全问题处理](SECURITY.md) 与 [贡献说明](CONTRIBUTING.md) 适用于本地候选评估。制品清单为 dist/SHA256SUMS-1.0.0-rc.6，旧包校验文件独立保留。
+
+## 名称与社区来源
+
+[公开作品列表](https://i2kai.com/showcase/) 已有同名 Redis 桌面工具。本项目是独立的 MCP 服务，与该桌面工具和 Redis 官方均无隶属关系。分发前应结合 [Redis 商标政策](https://redis.io/legal/trademark-policy/) 复核使用方式。检索结果不构成名称可用性结论。
+
+以下是原设计记录中的参考项目，供核对思路来源。实际依赖以二进制清单为准。
+
+| 设计问题 | 参考 |
+|---|---|
+| 多实例与逻辑库、连接描述 | [Switchboard](https://github.com/hexiaowu/redis-switchboard-mcp)、[atengk](https://github.com/atengk/mcp-server-redis) |
+| 精简工具与传输方式 | [Upstash](https://github.com/upstash/redis-mcp)、[Redis MCP](https://github.com/redis/mcp-redis) |
+| 连接预算、服务发现与回收 | [DBHub](https://github.com/bytebase/dbhub)、[Jafar](https://github.com/btraceio/jafar/blob/main/doc/mcp/Daemon.md) |
+| 客户端与协议 | [Codex](https://developers.openai.com/codex/mcp/)、[Claude Code](https://code.claude.com/docs/en/mcp)、[MCP elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)、[Skills](https://github.com/modelcontextprotocol/ext-skills) |

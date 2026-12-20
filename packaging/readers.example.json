@@ -1,0 +1,8 @@
+{
+  "desktop": [
+    {"name":"lab","id":"00000000-0000-4000-8000-000000000001","db":1,"prefix":"demo:","mode":"scan"}
+  ],
+  "container": [
+    {"name":"lab","id":"00000000-0000-4000-8000-000000000001","db":1,"prefix":"demo:","mode":"inspect"}
+  ]
+}
