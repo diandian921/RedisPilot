@@ -1,3 +1,4 @@
+// gate:file expiry
 package credentials
 
 import (

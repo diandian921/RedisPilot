@@ -25,6 +25,7 @@ func withInput(t *testing.T, value string, fn func() error) error {
 	return fn()
 }
 
+// gate:test cliinputs
 func TestCLIInputs(t *testing.T) {
 	for _, v := range []string{"", "\n", "one\ntwo", strings.Repeat("x", 4097), "ok\r\n", strings.Repeat("a", 4096)} {
 		err := withInput(t, v, func() error {
@@ -60,6 +61,7 @@ func TestCLIInputs(t *testing.T) {
 	check(t, cli("skill", "-out", filepath.Join(t.TempDir(), "skills")))
 }
 
+// gate:test cliprotected-flow
 func TestCLIProtectedFlow(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")

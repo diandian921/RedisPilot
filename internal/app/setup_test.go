@@ -86,6 +86,8 @@ func TestSetupPreviewAndApply(t *testing.T) {
 	}
 	check(t, setup(dir, append(args, "-replace")))
 }
+
+// gate:test portable-import
 func TestPortableImport(t *testing.T) {
 	addr := fixture(t, "private-marker")
 	t.Setenv("REDISPILOT_SECRET_MARKER", "private-marker")
@@ -285,6 +287,7 @@ func TestNoopLargeUninstall(t *testing.T) {
 	}
 }
 
+// gate:test config-commit
 func TestConfigCommit(t *testing.T) {
 	for _, when := range []string{"before", "during", "created", "locked"} {
 		t.Run(when, func(t *testing.T) {
@@ -438,6 +441,7 @@ func TestMalformedClientConfig(t *testing.T) {
 	}
 }
 
+// gate:test portable-input-boundaries
 func TestPortableInputBoundaries(t *testing.T) {
 	c := Connection{Name: "target", DB: 1, Auth: "none"}
 	path := filepath.Join(t.TempDir(), "export")

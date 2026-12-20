@@ -24,6 +24,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
+
+	"github.com/diandian921/RedisPilot/internal/compat"
 )
 
 type endpoint struct {
@@ -133,16 +135,8 @@ func loadEndpoint(dir string, retiring bool) (endpoint, error) {
 	}
 	// Only the exclusive owner may retire known, wire-compatible stale
 	// records. A live handshake always requires this exact version.
-	if e.Version != version {
-		if !retiring {
-			return endpoint{}, errIdentity
-		}
-		switch e.Version {
-		case "0.3.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.3", "1.0.0-rc.4",
-			"1.0.0-rc.5", "1.0.0-rc.6", "1.0.0-rc.7", "1.0.0-rc.8", "1.0.0-rc.9":
-		default:
-			return endpoint{}, errIdentity
-		}
+	if e.Version != version && (!retiring || !compat.Retirable(e.Version)) {
+		return endpoint{}, errIdentity
 	}
 	return e, nil
 }
@@ -374,7 +368,7 @@ func (l *lifetime) handle(ctx context.Context, c net.Conn, p *pilot, e endpoint,
 	}
 	defer l.finished()
 	o.noSkill = nonce[0] == withoutSkill
-	s, err := newServer(&pilot{sharedState: p.sharedState}, o.deployment)
+	s, err := newServer(p.sharedState.session("", "", nil, o.deployment), o.deployment)
 	if err != nil {
 		return
 	}

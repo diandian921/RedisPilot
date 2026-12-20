@@ -4,11 +4,12 @@ set -eu
 export PYTHONDONTWRITEBYTECODE=1
 py=${PYTHON:-python3}
 "$py" -c 'import sys; assert sys.version_info >= (3,11); sys.exit(0 if __debug__ else 1)'
-test -z "$(gofmt -l main.go internal skills/embed.go)"
+test -z "$(gofmt -l main.go cmd internal skills/embed.go)"
 go mod verify
 go vet ./...
+sh .verify/install_entry.sh
 go test -race -count=1 -timeout=210s ./...
-for f in .verify/quality_test.py tests/answers_test.py tests/readers_test.py tests/deploy_test.py; do
+for f in .verify/quality_test.py tests/answers_test.py tests/readers_test.py tests/deploy_test.py tests/workflow_test.py; do
   "$py" "$f"
 done
 "$py" .verify/release_version.py

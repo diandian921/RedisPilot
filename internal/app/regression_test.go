@@ -185,6 +185,8 @@ func (v *pausedVault) get(string) (string, error) {
 	<-v.resume
 	return "fixture", nil
 }
+
+// gate:test revision-during-credential-lookup
 func TestRevisionDuringCredentialLookup(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")

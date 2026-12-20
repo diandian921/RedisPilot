@@ -1,3 +1,4 @@
+// gate:file core
 package app
 
 import (
@@ -6,14 +7,16 @@ import (
 	"errors"
 	"net"
 	"os"
-	admission "redispilot/internal/mcp"
-	"redispilot/internal/policy"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
+	"github.com/diandian921/RedisPilot/internal/policy"
+	"github.com/diandian921/RedisPilot/internal/registry"
 )
 
 type vault interface {
@@ -46,10 +49,12 @@ type pool struct {
 // Pagination state belongs to each client identity, never the whole service.
 type pilot struct {
 	*sharedState
+	quota      *admission.Limiter
 	privileged bool
 	pages      pageCache
-	scope      policy.Scope
+	grants     policy.Scope
 	identity   string
+	role       policy.Role
 }
 type sharedState struct {
 	db         *store
@@ -72,7 +77,8 @@ func openPilotWithInterval(dir string, v vault, interval time.Duration) (*pilot,
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &pilot{sharedState: &sharedState{db: db, vault: v, pools: make(map[poolKey]pool), lookups: make(map[string]*lookup), stop: cancel, stopped: make(chan struct{})}}
+	state := &sharedState{db: db, vault: v, pools: make(map[poolKey]pool), lookups: make(map[string]*lookup), stop: cancel, stopped: make(chan struct{})}
+	p := state.session("", "", nil, deployment{})
 	go p.maintain(ctx, interval)
 	return p, nil
 }
@@ -99,15 +105,15 @@ func (p *pilot) list(ctx context.Context, management bool) (Listing, error) {
 	return l, err
 }
 
-func (p *pilot) password(ctx context.Context, r record) (string, error) {
+func (p *sharedState) password(ctx context.Context, r record) (string, error) {
 	switch r.Auth {
-	case "none":
+	case registry.NoAuth:
 		return "", nil
-	case "env":
+	case registry.Environment:
 		if value := os.Getenv(r.ref); value != "" {
 			return value, nil
 		}
-	case "keychain":
+	case registry.Keychain:
 		return p.readSecret(ctx, r.ref)
 	}
 	return "", errSecret
@@ -139,7 +145,7 @@ func classify(err error) error {
 
 // Probe with a disposable client. Never save a failed target or reuse a pool
 // to validate a replacement password.
-func (p *pilot) probe(ctx context.Context, r record, value string) error {
+func (p *sharedState) probe(ctx context.Context, r record, value string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := r.validate(); err != nil {
@@ -157,18 +163,22 @@ func (p *pilot) probe(ctx context.Context, r record, value string) error {
 		c := r.client(password)
 		err := classify(c.Ping(ctx).Err())
 		c.Close()
-		if err != errAuth || attempt > 0 || r.Auth == "none" || value != "" {
+		if err != errAuth || attempt > 0 || r.Auth == registry.NoAuth || value != "" {
 			return err
 		}
 	}
 }
 
 // Local CLI only. Approval holds metadata but cannot be used for data access.
+// gate:function create
 func (p *pilot) create(ctx context.Context, r record, value string, approve bool) (Connection, error) {
+	if !p.canManage() {
+		return Connection{}, errDenied
+	}
 	if err := r.validate(); err != nil {
 		return Connection{}, err
 	}
-	if (r.Auth == "keychain") != (value != "") || approve && r.Auth == "keychain" {
+	if (r.Auth == registry.Keychain) != (value != "") || approve && r.Auth == registry.Keychain {
 		return Connection{}, errInvalid
 	}
 	if !approve {
@@ -189,7 +199,12 @@ func (p *pilot) create(ctx context.Context, r record, value string, approve bool
 	}
 	return r.Connection, nil
 }
+
+// gate:function activate
 func (p *pilot) activate(ctx context.Context, id Identity) (Connection, error) {
+	if !p.canManage() {
+		return Connection{}, errDenied
+	}
 	r, err := p.db.get(ctx, id.Name, true)
 	if err != nil {
 		return Connection{}, err
@@ -204,6 +219,9 @@ func (p *pilot) activate(ctx context.Context, id Identity) (Connection, error) {
 	return r.Connection, p.db.revise(ctx, r, id.Revision, true)
 }
 func (p *pilot) update(ctx context.Context, u Update) (Connection, error) {
+	if !p.canManage() {
+		return Connection{}, errDenied
+	}
 	r, err := p.db.get(ctx, u.Name, false)
 	if err != nil {
 		return Connection{}, err
@@ -217,7 +235,11 @@ func (p *pilot) update(ctx context.Context, u Update) (Connection, error) {
 	return r.Connection, nil
 }
 
+// gate:function rotate
 func (p *pilot) rotate(ctx context.Context, id Identity, value string) (Connection, error) {
+	if !p.canManage() {
+		return Connection{}, errDenied
+	}
 	r, err := p.db.get(ctx, id.Name, false)
 	if err != nil {
 		return Connection{}, err
@@ -225,7 +247,7 @@ func (p *pilot) rotate(ctx context.Context, id Identity, value string) (Connecti
 	if r.Revision != id.Revision {
 		return Connection{}, errConflict
 	}
-	if r.Auth == "none" || (r.Auth == "keychain") != (value != "") {
+	if r.Auth == registry.NoAuth || (r.Auth == registry.Keychain) != (value != "") {
 		return Connection{}, errInvalid
 	}
 	if err = p.probe(ctx, r, value); err != nil {
@@ -233,14 +255,14 @@ func (p *pilot) rotate(ctx context.Context, id Identity, value string) (Connecti
 	}
 	old := r.ref
 	r.Revision = uuid.NewString()
-	if r.Auth == "keychain" {
+	if r.Auth == registry.Keychain {
 		r.ref = uuid.NewString()
 		if err = p.vault.put(r.ref, value); err != nil {
 			return Connection{}, err
 		}
 	}
 	if err = p.db.revise(ctx, r, id.Revision, false); err != nil {
-		if r.Auth == "keychain" {
+		if r.Auth == registry.Keychain {
 			err = errors.Join(err, p.vault.remove(r.ref))
 		}
 		return Connection{}, err
@@ -248,13 +270,20 @@ func (p *pilot) rotate(ctx context.Context, id Identity, value string) (Connecti
 	p.evict(id.Name, id.Revision)
 	return r.Connection, p.cleanup(r.Auth, old)
 }
-func (p *pilot) cleanup(auth, ref string) error {
-	if auth == "keychain" && p.vault.remove(ref) != nil {
+
+// gate:function cleanup
+func (p *sharedState) cleanup(auth registry.AuthMethod, ref string) error {
+	if auth == registry.Keychain && p.vault.remove(ref) != nil {
 		return errors.New("connection changed but old keychain entry could not be removed")
 	}
 	return nil
 }
+
+// gate:function remove
 func (p *pilot) remove(ctx context.Context, id Identity) (Connection, error) {
+	if !p.canManage() {
+		return Connection{}, errDenied
+	}
 	r, err := p.db.get(ctx, id.Name, false)
 	if errors.Is(err, errMissing) {
 		r, err = p.db.get(ctx, id.Name, true)
@@ -269,7 +298,7 @@ func (p *pilot) remove(ctx context.Context, id Identity) (Connection, error) {
 	return r.Connection, p.cleanup(r.Auth, r.ref)
 }
 
-func (p *pilot) evict(name, revision string) {
+func (p *sharedState) evict(name, revision string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for key, old := range p.pools {
@@ -282,29 +311,17 @@ func (p *pilot) evict(name, revision string) {
 
 type operation func(context.Context, *redis.Client, record) (Page, error)
 
-func (p *pilot) query(ctx context.Context, name, key, action string, op operation) (out Page, err error) {
+func (p *pilot) query(ctx context.Context, name, key string, action policy.Action, op operation) (out Page, err error) {
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = errTimeout
 		}
 	}()
-	if !aliasPattern.MatchString(name) {
-		return Page{}, errInvalid
-	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	r, err := p.db.get(ctx, name, false)
+	r, err := p.authorize(ctx, name, key, action)
 	if err != nil {
-		if errors.Is(err, errMissing) {
-			p.evict(name, "")
-		}
 		return Page{}, err
-	}
-	if !p.scope.Allows(r.ID, action) {
-		return Page{}, errMissing
-	}
-	if !strings.HasPrefix(key, r.Prefix) || len(key) > 512 {
-		return Page{}, errScope
 	}
 	for i := 0; i < 2; i++ {
 		c, err := p.client(ctx, r)
@@ -316,7 +333,7 @@ func (p *pilot) query(ctx context.Context, name, key, action string, op operatio
 			return result, err
 		}
 		p.evict(name, r.Revision)
-		if r.Auth == "none" {
+		if r.Auth == registry.NoAuth {
 			break
 		}
 	}

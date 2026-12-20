@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// gate:test skill-discovery
 func TestSkillDiscovery(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")
@@ -79,6 +80,7 @@ func TestSkillDiscovery(t *testing.T) {
 	}
 }
 
+// gate:test skill-install
 func TestSkillInstall(t *testing.T) {
 	root := t.TempDir()
 	check(t, installSkill(root))
@@ -96,6 +98,7 @@ func TestSkillInstall(t *testing.T) {
 }
 
 // Distinguish the cases described in the Skill using actual Redis replies.
+// gate:test skill-cache-evidence
 func TestSkillCacheEvidence(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -130,6 +133,7 @@ func TestSkillCacheEvidence(t *testing.T) {
 	}
 }
 
+// gate:test skill-invalid-input
 func TestSkillInvalidInput(t *testing.T) {
 	t.Run("header", func(t *testing.T) {
 		// skillBody is embedded once at startup. Keep this test serial.

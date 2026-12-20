@@ -1,5 +1,6 @@
 //go:build !windows
 
+// gate:file permissions-unix
 package app
 
 import "os"

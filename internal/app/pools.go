@@ -1,3 +1,4 @@
+// gate:file pools
 package app
 
 import (
@@ -17,7 +18,8 @@ type lookup struct {
 	err   error
 }
 
-func (p *pilot) readSecret(ctx context.Context, ref string) (string, error) {
+// gate:function read-secret
+func (p *sharedState) readSecret(ctx context.Context, ref string) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -50,7 +52,7 @@ func (p *pilot) readSecret(ctx context.Context, ref string) (string, error) {
 // Reconcile on listings, cold opens and during idle periods. Snapshot the
 // actual pools before reading SQLite so a delayed sweep cannot close a newer
 // pool installed under the same name while the query was in flight.
-func (p *pilot) active(ctx context.Context) ([]Connection, error) {
+func (p *sharedState) active(ctx context.Context) ([]Connection, error) {
 	p.mu.Lock()
 	snapshot := maps.Clone(p.pools)
 	p.mu.Unlock()
@@ -80,7 +82,7 @@ func (p *pilot) active(ctx context.Context) ([]Connection, error) {
 	return rows, nil
 }
 
-func (p *pilot) maintain(ctx context.Context, interval time.Duration) {
+func (p *sharedState) maintain(ctx context.Context, interval time.Duration) {
 	defer close(p.stopped)
 	timer := time.NewTicker(interval)
 	defer timer.Stop()
@@ -99,6 +101,7 @@ func (p *pilot) maintain(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// gate:function client
 func (p *pilot) client(ctx context.Context, r record) (*redis.Client, error) {
 	key := poolKey{r.Name, p.privileged}
 	p.mu.Lock()

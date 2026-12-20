@@ -8,8 +8,9 @@ dist=Path('dist')
 assert not any(Path(name).exists() for name in (".mcp.json",".codex-plugin",".claude-plugin","plugin.json","mcp.json"))
 templates={str(p.relative_to(base)):p for base in map(Path,("packaging/compat","packaging/portable")) for p in base.rglob("*") if p.is_file()}
 rows=(dist/('SHA256SUMS-'+version)).read_text().splitlines()
-expected={f'redispilot-{version}-{os}-amd64.tar.gz' for os in ('darwin','linux','windows')}
-assert len(rows)==3 and {line.split()[1] for line in rows}==expected
+expected={f'redispilot-{version}-{os}-{arch}.tar.gz':(os,arch)
+          for os in ('darwin','linux','windows') for arch in ('amd64','arm64')}
+assert len(rows)==len(expected) and {line.split()[1] for line in rows}==set(expected)
 for line in rows:
     checksum,name=line.split()
     path=dist/name
@@ -50,6 +51,12 @@ for line in rows:
         binary.write_bytes(files[exe])
         lines=sp.check_output(['go','version','-m',binary],text=True).splitlines()
         assert lines[0].endswith('go1.26.12') and inventory[0]['version']=='go1.26.12'
+        os_name,arch=expected[name]
+        flags=dict(x.strip().split(None,1)[1].split('=',1) for x in lines
+                   if x.strip().startswith('build') and '=' in x)
+        assert flags['GOOS']==os_name and flags['GOARCH']==arch, name
+        assert flags['CGO_ENABLED']==('1' if os_name=='darwin' else '0'), name
+        assert any(x.split()==['path','github.com/diandian921/RedisPilot'] for x in lines),name
         deps=[tuple(x.split()[1:]) for x in lines if x.strip().startswith('dep\t')]
         assert deps and deps==[(x['module'],x['version'],x['checksum']) for x in inventory[1:]]
     print(name,'OK',len(deps),'linked modules; notices and scoped redaction checks passed')

@@ -3,39 +3,44 @@ package app
 import (
 	"context"
 	"errors"
-	admission "redispilot/internal/mcp"
 	"time"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
+	"github.com/diandian921/RedisPilot/internal/registry"
 )
 
-var errTLS = errors.New("Redis TLS handshake failed")
-var errDB = errors.New("Redis database selection failed")
+var errTLS = errors.New("failed TLS handshake with Redis")
+var errDB = errors.New("failed database selection in Redis")
 
 func recordOutcome(ctx context.Context, err error) {
 	switch {
 	case errors.Is(err, errTimeout), errors.Is(err, context.DeadlineExceeded):
 		admission.Outcome(ctx, "timeout")
-	case errors.Is(err, errDenied), errors.Is(err, errScope), errors.Is(err, errACL):
+	case errors.Is(err, errDenied), errors.Is(err, errPrefix), errors.Is(err, errACL):
 		admission.Outcome(ctx, "denied")
 	case errors.Is(err, errUnknown):
 		admission.Outcome(ctx, "unknown")
 	}
 }
 
-func readSchema() map[string]any {
+func (readOptions) toolSchema() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "key"},
 		"properties": map[string]any{"name": map[string]string{"type": "string"}, "key": map[string]string{"type": "string"},
-			"redact": map[string]string{"type": "boolean"},
-			"cursor": map[string]string{"type": "string"},
-			"field":  map[string]any{"type": "string", "minLength": 1, "maxLength": 512, "description": "Select one nonempty Hash field. Omit for paged reads."}}}
+			"redact":       map[string]string{"type": "boolean"},
+			"field_pages":  map[string]any{"type": "boolean", "description": "Page a selected Hash field up to 128 KiB. Requires field and HMGET."},
+			"fields_only":  map[string]any{"type": "boolean", "description": "List Hash field names without values. Omit field."},
+			"stream_count": map[string]any{"type": "integer", "minimum": 1, "maximum": pageItems, "description": "Return up to this many Stream records in records. Omit for single-entry format."},
+			"cursor":       map[string]string{"type": "string"},
+			"field":        map[string]any{"type": "string", "minLength": 1, "maxLength": 512, "description": "Select one nonempty Hash field. Omit for paged reads."}}}
 }
 
 type probeResult struct {
-	Name    string `json:"name"`
-	DB      int    `json:"db"`
-	TLS     bool   `json:"tls"`
-	Auth    string `json:"auth"`
-	State   string `json:"state"`
-	Elapsed int64  `json:"elapsed_ms"`
+	Name    string              `json:"name"`
+	DB      int                 `json:"db"`
+	TLS     bool                `json:"tls"`
+	Auth    registry.AuthMethod `json:"auth"`
+	State   string              `json:"state"`
+	Elapsed int64               `json:"elapsed_ms"`
 }
 
 func targetHealth(ctx context.Context, dir, name string) error {

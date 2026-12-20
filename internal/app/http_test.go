@@ -82,6 +82,7 @@ func TestHTTPConfig(t *testing.T) {
 	}
 }
 
+// gate:test httpaccess-and-sessions
 func TestHTTPAccessAndSessions(t *testing.T) {
 	p := local(t, filepath.Join(t.TempDir(), "state"), nil)
 	srv, h := testService(t, p, deployment{manage: true})
@@ -107,8 +108,8 @@ func TestHTTPAccessAndSessions(t *testing.T) {
 			t.Fatal(tc.want, out.Code)
 		}
 	}
-	for _, s := range h.servers {
-		for range s.Sessions() {
+	for _, cl := range h.clients {
+		for range cl.server.Sessions() {
 			t.Fatal("invalid request reached MCP")
 		}
 	}
@@ -259,6 +260,7 @@ func TestHTTPRotateAndRestart(t *testing.T) {
 	read(httpClient(t, fresh.URL, tokenB))
 }
 
+// gate:test httpdistinct-approvals
 func TestHTTPDistinctApprovals(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -306,6 +308,8 @@ func (rt *interruptedTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	return res, err
 }
+
+// gate:test httplost-mutation-response
 func TestHTTPLostMutationResponse(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -333,6 +337,7 @@ func TestHTTPLostMutationResponse(t *testing.T) {
 	}
 }
 
+// gate:test httpaccounts-and-db
 func TestHTTPAccountsAndDB(t *testing.T) {
 	ctx := t.Context()
 	addr := fixture(t, "")

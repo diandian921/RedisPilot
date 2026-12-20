@@ -56,13 +56,17 @@ func fixture(t *testing.T, password string) string {
 			<-done
 		}
 	})
-	for range 200 {
+	// A socket inode can appear before Redis accepts its first command.
+	// Verify the protocol and any test password before handing it to a test.
+	probe := redis.NewClient(&redis.Options{Network: "unix", Addr: socket, Password: password, Protocol: 2, DisableIdentity: true, MaxRetries: -1, DialerRetries: 1, DialTimeout: 100 * time.Millisecond, ReadTimeout: 100 * time.Millisecond, MaintNotificationsConfig: fixedEndpoint()})
+	defer probe.Close()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		select {
 		case <-done:
 			t.Fatal("isolated redis-server failed to start", log.String())
 		default:
 		}
-		if _, err = os.Stat(socket); err == nil {
+		if _, err = os.Stat(socket); err == nil && probe.Ping(t.Context()).Val() == "PONG" {
 			return socket
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -144,6 +148,8 @@ func call(ctx context.Context, s *mcp.ClientSession, tool string, input, output 
 	}
 	return json.Unmarshal(b, output)
 }
+
+// gate:test stdio-routing
 func TestStdioRouting(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")
@@ -259,6 +265,7 @@ func TestStdioRouting(t *testing.T) {
 	t.Log("stdio restart: 18 concurrent reads across A0, A1, B0; 61 distinct keys scanned")
 }
 
+// gate:test read-limits
 func TestReadLimits(t *testing.T) {
 	ctx := t.Context()
 	addr := fixture(t, "")

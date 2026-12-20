@@ -15,6 +15,7 @@ import (
 
 // Only the throwaway keychain receives a fixture. Never change the user's
 // default keychain or insert a test password into the login keychain.
+// gate:test temporary-keychain
 func TestTemporaryKeychain(t *testing.T) {
 	security := func(args ...string) []byte {
 		t.Helper()
@@ -72,6 +73,7 @@ func TestTemporaryKeychain(t *testing.T) {
 	}
 }
 
+// gate:test keychain-input-limits
 func TestKeychainInputLimits(t *testing.T) {
 	// All rejected by input validation before any native keychain request.
 	v := systemVault{path: filepath.Join(t.TempDir(), "absent.keychain")}

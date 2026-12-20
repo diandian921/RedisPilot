@@ -2,7 +2,7 @@
 from release_version import VERSION
 import hashlib, json, os, shutil, subprocess as sp, tempfile
 from pathlib import Path
-archive=next(Path('dist').resolve().glob(f'redispilot-{VERSION}-darwin-*.tar.gz'))
+archive=Path('dist').resolve()/f'redispilot-{VERSION}-darwin-amd64.tar.gz'
 sha=hashlib.sha256(archive.read_bytes()).hexdigest()
 src=Path(sp.check_output(['brew','--repository'],text=True).strip())
 with tempfile.TemporaryDirectory(dir='/tmp',prefix='rpb-') as tmp:

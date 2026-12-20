@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// gate:test read-denials
 func TestReadDenials(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, _ := lab(t)
@@ -41,6 +42,7 @@ func TestReadDenials(t *testing.T) {
 	}
 }
 
+// gate:test read-encoding-and-limits
 func TestReadEncodingAndLimits(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -54,7 +56,7 @@ func TestReadEncodingAndLimits(t *testing.T) {
 	if _, err = p.read(ctx, Read{KeyInput: key, Field: "a"}); err == nil || !strings.Contains(err.Error(), "Hash") {
 		t.Fatal(err)
 	}
-	if _, err = p.read(ctx, Read{KeyInput: key, Field: strings.Repeat("x", 513)}); !errors.Is(err, errBudget) {
+	if _, err = p.read(ctx, Read{KeyInput: key, Field: strings.Repeat("x", 513)}); !errors.Is(err, errFieldName) {
 		t.Fatal(err)
 	}
 	list := KeyInput{r.Name, "d:list"}
@@ -72,11 +74,11 @@ func TestReadEncodingAndLimits(t *testing.T) {
 	if _, err = p.read(ctx, Read{KeyInput: big, Field: "big"}); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatal(err)
 	}
-	if _, err = p.read(ctx, Read{KeyInput: big}); !errors.Is(err, errBudget) {
+	if page, err := p.read(ctx, Read{KeyInput: big}); err != nil || page.Skipped != 1 || page.Truncated || len(page.Entries) != 0 {
 		t.Fatal(err)
 	}
-	cursor := p.pages.finish(Page{}, position{scope: scope{r.Revision, "scan", "d:", ""}, pending: []string{"outside"}})
-	if _, err = p.scan(ctx, Scan{r.Name, "d:", cursor.Cursor}); !errors.Is(err, errBudget) {
+	cursor := p.pages.finish(Page{}, position{cursorBinding: cursorBinding{revision: r.Revision, kind: "scan", key: "d:"}, pending: []string{"outside"}})
+	if _, err = p.scan(ctx, Scan{r.Name, "d:", cursor.Cursor}); !errors.Is(err, errPrefix) {
 		t.Fatal("unscoped pending key", err)
 	}
 	expired := p.pages.items[cursor.Cursor]

@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#安装">安装</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用手册</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.0.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
+  <a href="CANDIDATE.md"><code>v1.2.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
 </p>
 
 # RedisPilot
@@ -32,6 +32,8 @@ go build -o bin/redispilot .
 ```
 
 后续命令均在仓库根目录执行。客户端会记录可执行文件的绝对路径，移动文件后需要[更新配置](docs/guide.md#预览和安装客户端配置)。
+
+在包含该模块的源码目录可执行 `go install ./cmd/redispilot`。对应版本标签发布后，也可运行 `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.0`，程序名为小写 redispilot。使用安装包时，按系统选择 darwin、linux 或 windows，按处理器选择 amd64 或 arm64，解压前核对 SHA-256 清单。
 
 ## 快速开始
 
@@ -106,6 +108,17 @@ flowchart LR
 | `read` | 分页读取 String、Hash、List、Set、ZSet 和 Stream | 可能返回敏感内容 |
 | `scan` | 按字面前缀分页找键 | 一页为空时仍要检查 `truncated` |
 
+用 `read -fields-only` 列出 Hash 字段名，用 `read -stream-count 8` 每页读取最多八条 Stream 记录。MCP 对应参数为 `fields_only` 和 `stream_count`。检查每页的 `skipped` 和末页的 `truncated`。CLI 加 `-strict` 后，漏项或未读完都会返回非零退出码。
+
+### 对比两个环境的缓存
+
+```sh
+bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile \
+  -expect-type string -min-ttl-ms 5000 -max-ttl-ms 60000
+```
+
+按输入顺序查看 `findings`。永久有效、键不存在和剩余时间低于下限会分别标记。上述检查只使用元数据。仅在获准核对内容时添加 `-encoding json` 或 `-encoding utf8`。此时每个目标都需要 read 权限。服务端校验不超过 2048 字节的完整 String，不返回原文，超长时报告 `too_large`。
+
 ## Agent Skill
 
 [RedisPilot Skill](skills/redispilot/SKILL.md) 按需加载连接选择、缓存排障、凭据接入、性能初筛和变更审批五份指南。MCP 服务默认发布 Skill。若客户端只支持本地 Skill，先将 `skills_root` 设为它的技能目录，再执行安装命令。
@@ -133,7 +146,7 @@ bin/redispilot skill -out "$skills_root"
 
 [快速开始与卸载](QUICKSTART.md) · [部署与使用](docs/guide.md) · [测试与打包](docs/verification.md) · [兼容性](CANDIDATE.md) · [安全反馈](SECURITY.md)
 
-**已完成**　1.0 支持多实例查询、客户端共享、按连接授权和 Skill 按需加载。已验证 Intel Mac 和 Linux 容器。Windows 仅完成交叉构建和静态检查。
+**已完成**　1.1 支持多实例查询、客户端共享、按连接授权和 Skill 按需加载。已验证 Intel Mac 和 Linux 容器。Windows 仅完成交叉构建和静态检查。
 
 [更新记录](CHANGELOG.md) · [路线图](ROADMAP.md)
 
@@ -158,3 +171,15 @@ go test -race -count=1 -timeout=150s ./...
 ## 许可证
 
 项目尚未选定许可证。
+
+## 1.2.0
+
+Hash 指定字段可加 `-field-pages -pages 70 -strict`，MCP 使用 `field_pages: true` 和同一 `field`。须有 HSTRLEN 和 HMGET 权限。首次读取在会话中保存最多 128 KiB 的单字段快照，每页最多 2048 字节，Base64 分片先解码再拼接。普通按字段读取仍限制 2048 字节。扫描和列表窗口每批最多消耗 1 MiB，交给解码器最多 64 KiB，超限会报错。
+
+## 1.2.0
+
+原子替换身份文件后，变更身份须重连，其余身份保留会话。身份文件不可用时拒绝访问。审计输出 JSON Lines，含授权连接别名，须保护日志。
+
+## 1.2.0
+
+跨库 inspect 最多 16 个明确目标，先逐项核验权限，单次请求最多并行检查 4 项。整批仍限 5 秒，输入顺序不变，任一项失败不返回部分结果。多库读取不保证同一时刻快照。

@@ -1,11 +1,12 @@
-// Package mcp admits tool calls before the SDK dispatches them to Redis.
-package mcp
+// Package admission admits tool calls before the SDK dispatches them to Redis.
+// gate:file limit
+package admission
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -51,6 +52,8 @@ type callKey struct{}
 type admission struct {
 	limiter *Limiter
 	outcome string
+	mu      sync.Mutex
+	targets []string
 }
 
 // More charges every additional Redis operation at its original price.
@@ -60,13 +63,31 @@ func More(ctx context.Context, name, op string) bool {
 	return state == nil || state.limiter.Allow(time.Now(), name, op)
 }
 
+// Target records only a validated, authorized connection alias. Request
+// arguments, Redis keys and values must never enter the audit stream.
+func Target(ctx context.Context, name string) {
+	state, _ := ctx.Value(callKey{}).(*admission)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.targets) < 16 && !slices.Contains(state.targets, name) {
+		state.targets = append(state.targets, name)
+	}
+}
+
 func Outcome(ctx context.Context, result string) {
 	if state, ok := ctx.Value(callKey{}).(*admission); ok {
 		state.outcome = result
 	}
 }
 
-func (l *Limiter) Gate(identity string, audit io.Writer) sdk.Middleware {
+// Tools is built with the server before dispatch starts. Only names
+// registered for that view may reach the audit log.
+type Tools map[string]struct{}
+
+func (l *Limiter) Gate(identity string, audit io.Writer, tools Tools) sdk.Middleware {
 	return func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
 			call, ok := req.(*sdk.CallToolRequest)
@@ -76,9 +97,7 @@ func (l *Limiter) Gate(identity string, audit io.Writer) sdk.Middleware {
 			var target struct{ Name string }
 			_ = json.Unmarshal(call.Params.Arguments, &target)
 			op := call.Params.Name
-			switch op {
-			case "list_connections", "read", "inspect", "scan", "write", "delete", "change_access", "add_connection", "update_connection", "remove_connection":
-			default:
+			if _, known := tools[op]; !known {
 				op = "unknown"
 			}
 			start := time.Now()
@@ -86,7 +105,11 @@ func (l *Limiter) Gate(identity string, audit io.Writer) sdk.Middleware {
 			state := &admission{limiter: l, outcome: "denied"}
 			if audit != nil {
 				defer func() {
-					fmt.Fprintf(audit, "%s client=%s tool=%s admitted=%t outcome=%s duration_ms=%d\n", start.UTC().Format(time.RFC3339), identity, op, allowed, state.outcome, time.Since(start).Milliseconds())
+					slices.Sort(state.targets)
+					_ = json.NewEncoder(audit).Encode(map[string]any{
+						"at": start.UTC().Format(time.RFC3339Nano), "client": identity, "tool": op, "admitted": allowed,
+						"outcome": state.outcome, "duration_ms": time.Since(start).Milliseconds(), "targets": state.targets,
+					})
 				}()
 			}
 			if !allowed {

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"redispilot/internal/policy"
+
+	"github.com/diandian921/RedisPilot/internal/policy"
 )
 
+// gate:test collections
 func TestCollections(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -78,23 +80,21 @@ func TestCollections(t *testing.T) {
 	}
 	check(t, c.RPush(ctx, "d:b", strings.Repeat("a", chunk), "\xff", strings.Repeat("b", chunk+1)).Err())
 	in := Read{KeyInput: KeyInput{r.Name, "d:b"}}
-	for _, binary := range []bool{false, true} {
+	for i := range 2 {
 		page, e := p.read(ctx, in)
 		check(t, e)
-		if len(page.Items) != 1 || !page.Truncated || page.Items[0].Base64 != binary {
-			t.Fatal("chunk or binary")
+		if len(page.Items) != 1 || page.Truncated != (i == 0) || page.Items[0].Base64 != (i == 1) || page.Skipped != i {
+			t.Fatal("chunk or binary", page.Skipped)
 		}
 		in.Cursor = page.Cursor
 	}
-	if _, e := p.read(ctx, in); !errors.Is(e, errBudget) {
-		t.Fatal(e)
-	}
 	check(t, c.Do(ctx, "XADD", "d:big", "*", "x", strings.Repeat("s", chunk)).Err())
-	if _, e := p.read(ctx, Read{KeyInput: KeyInput{r.Name, "d:big"}}); !errors.Is(e, errBudget) {
+	if out, e := p.read(ctx, Read{KeyInput: KeyInput{r.Name, "d:big"}}); e != nil || out.Skipped != 1 || out.Truncated || len(out.Entries) != 0 {
 		t.Fatal(e)
 	}
 }
 
+// gate:test compare-and-redact
 func TestCompareAndRedact(t *testing.T) {
 	ctx := t.Context()
 	dir, c := releaseLab(t)
@@ -138,13 +138,15 @@ func TestCompareAndRedact(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// gate:test batch-access
 func TestBatchAccess(t *testing.T) {
 	p, _, r, _ := lab(t)
 	ctx := t.Context()
 	first := KeyInput{r.Name, "d:x"}
 	b, e := p.create(ctx, newRecord(Connection{Name: "other", Address: r.Address, DB: 2, Prefix: "d:", Auth: "none"}, ""), "", false)
 	check(t, e)
-	p.scope = policy.Scope{r.ID: "inspect"}
+	p.grants = policy.Scope{r.ID: policy.Inspect}
 	for _, bad := range [][]KeyInput{{{b.Name, "d:x"}}, {{r.Name, "outside"}}, {{"", ""}}, make([]KeyInput, 16)} {
 		if out, e := p.compare(ctx, Inspect{first, bad}); e == nil || out.Type != "" || len(out.Also) != 0 {
 			t.Fatal("partial or out-of-scope result", out, e)
@@ -155,6 +157,7 @@ func TestBatchAccess(t *testing.T) {
 	}
 }
 
+// gate:test collection-boundaries
 func TestCollectionBoundaries(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -177,7 +180,7 @@ func TestCollectionBoundaries(t *testing.T) {
 			}
 			check(t, c.Do(ctx, "ACL", "SETUSER", "default", "+"+tc.size, "+"+tc.read).Err())
 			check(t, c.Del(ctx, key.Key).Err())
-			out, e := p.collection(ctx, c, key.Key, position{scope: scope{kind: tc.kind}})
+			out, e := p.collection(ctx, c, key.Key, position{cursorBinding: cursorBinding{kind: tc.kind}})
 			check(t, e)
 			if out.Type != "none" {
 				t.Fatal("expired", out)
@@ -189,16 +192,17 @@ func TestCollectionBoundaries(t *testing.T) {
 		args = append(args, "x", "y")
 	}
 	check(t, c.Do(ctx, args...).Err())
-	if _, e := p.read(ctx, Read{KeyInput: KeyInput{r.Name, "d:wide"}}); !errors.Is(e, errBudget) {
+	if out, e := p.read(ctx, Read{KeyInput: KeyInput{r.Name, "d:wide"}}); e != nil || out.Skipped != 1 || out.Truncated || len(out.Entries) != 0 {
 		t.Fatal(e)
 	}
 	text := "sensitive"
-	redacted := Page{Value: &text}.mask(true)
+	redacted := Page{Value: &text}.Mask(true)
 	if redacted.Value != nil || redacted.RedactedCount == nil || *redacted.RedactedCount != 1 {
 		t.Fatal(redacted)
 	}
 }
 
+// gate:test batch-quota
 func TestBatchQuota(t *testing.T) {
 	dir, _ := releaseLab(t)
 	s := session(t, dir, false)

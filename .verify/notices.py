@@ -11,7 +11,7 @@ data=go("version","-m",str(exe)).splitlines()
 target=dict(line.split()[-1].split('=',1) for line in data if line.strip().startswith('build') and line.split()[-1].startswith(('GOOS=','GOARCH=','CGO_ENABLED=')))
 modules={}
 for dependency in sp.check_output(['go','list','-deps','-f','{{if .Module}}{{.Module.Path}} {{.Module.Version}} {{.Module.Dir}}{{end}}','.'],text=True,env=dict(os.environ,**target)).splitlines():
-    if dependency and not dependency.startswith('redispilot '):
+    if dependency and not dependency.startswith('github.com/diandian921/RedisPilot '):
         name,v,directory=dependency.split(' ',2)
         modules[(name,v)]=Path(directory)
 version=data[0].split()[-1]

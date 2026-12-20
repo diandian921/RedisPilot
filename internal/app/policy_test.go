@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// gate:test grant-boundaries
 func TestGrantBoundaries(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -23,7 +24,7 @@ func TestGrantBoundaries(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		scope  deployment
+		limits deployment
 		who    Identity
 		access string
 		ask    confirm
@@ -41,7 +42,7 @@ func TestGrantBoundaries(t *testing.T) {
 		{"decline", d, id, "write-delete", func(context.Context, string) bool { return false }, errDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := p.changeAccess(ctx, tc.scope, AccessChange{tc.who, tc.access}, tc.ask)
+			_, err := p.changeAccess(ctx, tc.limits, AccessChange{tc.who, tc.access}, tc.ask)
 			if !errors.Is(err, tc.want) {
 				t.Fatal(err)
 			}
@@ -85,6 +86,7 @@ func TestGrantBoundaries(t *testing.T) {
 	}
 }
 
+// gate:test final-write-check
 func TestFinalWriteCheck(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -116,6 +118,7 @@ func TestFinalWriteCheck(t *testing.T) {
 	}
 }
 
+// gate:test approval-capacity
 func TestApprovalCapacity(t *testing.T) {
 	q := challenges[string]{items: map[string]challenge[string]{}}
 	session := new(mcp.ServerSession)
@@ -156,6 +159,7 @@ func (h *changeAfterType) ProcessHook(next redis.ProcessHook) redis.ProcessHook 
 	}
 }
 
+// gate:test watched-write-conflict
 func TestWatchedWriteConflict(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -178,6 +182,7 @@ func TestWatchedWriteConflict(t *testing.T) {
 	}
 }
 
+// gate:test mutation-writer-busy
 func TestMutationWriterBusy(t *testing.T) {
 	p, c, r, d := lab(t)
 	ctx := t.Context()

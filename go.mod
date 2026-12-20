@@ -1,4 +1,4 @@
-module redispilot
+module github.com/diandian921/RedisPilot
 
 go 1.25.0
 

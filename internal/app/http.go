@@ -1,9 +1,10 @@
+// gate:file http
 package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
@@ -15,9 +16,6 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"redispilot/internal/credentials"
-	"redispilot/internal/policy"
-	"redispilot/internal/transport"
 	"regexp"
 	"strings"
 	"syscall"
@@ -25,6 +23,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/diandian921/RedisPilot/internal/credentials"
+	"github.com/diandian921/RedisPilot/internal/policy"
+	"github.com/diandian921/RedisPilot/internal/transport"
 )
 
 type httpConfig struct {
@@ -45,12 +47,21 @@ var (
 )
 
 type principal struct {
-	name, role, token string
-	expires           time.Time
-	scope             string
+	name, token string
+	role        policy.Role
+	expires     time.Time
+	grantText   string
+	grants      policy.Scope
 }
 
 func loadClients(path string) ([]principal, error) {
+	data, e := clientData(path)
+	if e != nil {
+		return nil, e
+	}
+	return parseClients(data)
+}
+func clientData(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || !ownerOnly(path, info) || info.Size() > 16384 {
 		return nil, errClients
@@ -64,8 +75,16 @@ func loadClients(path string) ([]principal, error) {
 	if err != nil || !os.SameFile(info, st) || !ownerOnly(path, st) || st.Size() > 16384 {
 		return nil, errClients
 	}
+	data, err := io.ReadAll(io.LimitReader(f, 16385))
+	if err != nil || int64(len(data)) != st.Size() {
+		return nil, errClients
+	}
+	return data, nil
+}
+func parseClients(data []byte) ([]principal, error) {
+	var err error
 	var clients []principal
-	scan := bufio.NewScanner(io.LimitReader(f, 16385))
+	scan := bufio.NewScanner(bytes.NewReader(data))
 	for scan.Scan() {
 		fields := strings.Fields(scan.Text())
 		if len(fields) == 0 {
@@ -74,7 +93,7 @@ func loadClients(path string) ([]principal, error) {
 		if (len(fields) < 3 || len(fields) > 5) || len(clients) >= 32 || !aliasPattern.MatchString(fields[0]) {
 			return nil, errClients
 		}
-		client := principal{name: fields[0], role: fields[1], token: fields[2]}
+		client := principal{name: fields[0], role: policy.Role(fields[1]), token: fields[2]}
 		if len(fields) >= 4 {
 			client.expires, err = credentials.Expiry(fields[3])
 			if err != nil {
@@ -82,13 +101,15 @@ func loadClients(path string) ([]principal, error) {
 			}
 		}
 		if len(fields) == 5 {
-			client.scope = fields[4]
-			if _, ok := policy.Parse(client.scope); !ok || client.role != "reader" {
+			client.grantText = fields[4]
+			var ok bool
+			client.grants, ok = policy.Parse(client.grantText)
+			if !ok || client.role != policy.Reader {
 				return nil, errClients
 			}
 		}
 		switch client.role {
-		case "reader", "manager", "operator", "admin":
+		case policy.Reader, policy.Manager, policy.Operator, policy.Admin:
 		default:
 			return nil, errClients
 		}
@@ -111,9 +132,10 @@ func loadClients(path string) ([]principal, error) {
 	return clients, nil
 }
 
+// gate:function restrict
 func (c principal) restrict(d deployment) deployment {
-	d.manage = d.manage && (c.role == "manager" || c.role == "admin")
-	if c.role != "operator" && c.role != "admin" {
+	d.manage = d.manage && c.role.CanManage()
+	if !c.role.CanWrite() {
 		d.writeID, d.deleteID, d.interactive = "", "", false
 	}
 	return d
@@ -134,64 +156,18 @@ func (c httpConfig) validate() error {
 
 type statelessHTTP struct{}
 
-type sharedHTTP struct {
-	http.Handler
-	servers map[string]*mcp.Server
-}
-
-func (h *sharedHTTP) close() {
-	for _, s := range h.servers {
-		for session := range s.Sessions() {
-			session.Close()
-		}
-	}
-}
 func newSharedHTTP(p *pilot, d deployment, c httpConfig, bound string) (*sharedHTTP, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	clients, err := loadClients(c.clients)
+	h := &sharedHTTP{}
+	_, err := h.refresh(p, d, c.clients)
 	if err != nil {
 		return nil, err
 	}
-	h := &sharedHTTP{servers: make(map[string]*mcp.Server)}
-	for _, cl := range clients {
-		limits := cl.restrict(d)
-		view := &pilot{sharedState: p.sharedState, privileged: limits.writeID != "" || limits.deleteID != ""}
-		view.scope, _ = policy.Parse(cl.scope)
-		view.identity = cl.name
-		s, err := newServer(view, limits)
-		if err != nil {
-			return nil, err
-		}
-		h.servers[cl.name] = s
-	}
-	verify := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		var name string
-		var expiry time.Time
-		// Recheck even on an established session. New roles or grants require restart.
-		current, err := loadClients(c.clients)
-		if err != nil {
-			return nil, auth.ErrInvalidToken
-		}
-		for _, cl := range current {
-			if subtle.ConstantTimeCompare([]byte(token), []byte(cl.token)) == 1 {
-				for _, initial := range clients {
-					if initial.name == cl.name && initial.role == cl.role && initial.scope == cl.scope && initial.expires.IsZero() == cl.expires.IsZero() && credentials.Valid(cl.expires, time.Now()) {
-						name, expiry = cl.name, cl.expires
-					}
-				}
-			}
-		}
-		if name == "" {
-			return nil, auth.ErrInvalidToken
-		}
-		return &auth.TokenInfo{UserID: name, Expiration: expiry}, nil
-	}
-	// The SDK binds each stateful MCP session to the authenticated user ID.
-	// Distinct servers keep tool exposure and outstanding confirmations separate.
+	verify := h.verifier(p, d, c.clients)
 	lookup := func(r *http.Request) *mcp.Server {
-		return h.servers[auth.TokenInfoFromContext(r.Context()).UserID]
+		return auth.TokenInfoFromContext(r.Context()).Extra["view"].(*mcp.Server)
 	}
 	modern := mcp.NewStreamableHTTPHandler(lookup, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 128 << 10, DisableLocalhostProtection: c.host != ""})
 	stream := mcp.NewStreamableHTTPHandler(lookup, &mcp.StreamableHTTPOptions{SessionTimeout: 10 * time.Minute, MaxRequestBodyBytes: 128 << 10,

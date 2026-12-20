@@ -92,6 +92,7 @@ func TestReadDuringSlowMutation(t *testing.T) {
 	}
 }
 
+// gate:test read-acl
 func TestReadACL(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, _ := lab(t)
@@ -111,6 +112,7 @@ func TestReadACL(t *testing.T) {
 	}
 }
 
+// gate:test mutation-serialization
 func TestMutationSerialization(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)

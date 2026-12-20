@@ -57,7 +57,7 @@ bin/redispilot -dir "$state" status
 bin/redispilot -dir "$state" auto
 ```
 
-最后一行使用标准输入输出传递协议。实际使用请交给客户端启动。首个代理决定空闲时间，默认 5 分钟，可用 `-idle 30s` 调整，允许 1 秒至 24 小时。最后一个会话及其请求结束才开始计时。对于同版本和已验证的 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4、1.0.0-rc.5 残留套接字，持有独占锁且属主、目录、套接字编号等检查通过后可重启恢复。活动服务仍要求版本完全一致，旧请求不会自动重发。独立模式可随时通过 `serve` 明确选择。
+最后一行使用标准输入输出传递协议。实际使用请交给客户端启动。首个代理决定空闲时间，默认 5 分钟，可用 `-idle 30s` 调整，允许 1 秒至 24 小时。最后一个会话及其请求结束才开始计时。对于同版本和已验证的 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4、1.0.0-rc.5 至 1.0.0-rc.9 和 1.0.0 残留套接字，持有独占锁且属主、目录、套接字编号等检查通过后可重启恢复。活动服务仍要求版本完全一致，旧请求不会自动重发。独立模式可随时通过 `serve` 明确选择。
 
 - 手动常驻的本机服务用 `local` 启动，代理显式传 `auto -manual`，不会拉起、回收或接管手动服务。自动和手动服务不能同时占用同一状态目录。跨容器继续用下节的 HTTP 端点。
 - 本地共享模式支持与 serve 相同的管理、交互及写删参数。所有代理与后台的这些参数须一致。各代理可以独立传 `-no-skill`。若客户端过滤环境变量，必须通过受控环境显式提供所需引用。换密时先退出全部会话，等待旧后台关闭或由管理员正常停止手动服务。
@@ -107,11 +107,11 @@ state=$(mktemp -d)
 bin/redispilot -dir "$state" http -clients "$state/clients" -manage
 ```
 
-每行依次为唯一名称、角色、唯一令牌。最多 32 个身份，使用 0600 普通文件，每个令牌为 64 位小写十六进制随机串。每次 HTTP 请求重新核验身份文件。删除身份、过期或同范围换令牌在下个请求生效。身份增补、角色和范围变化需重启，不中止已在执行的请求。只允许可信管理者原子替换此文件。
+每行依次为唯一名称、角色、唯一令牌。最多 32 个身份，使用 0600 普通文件，每个令牌为 64 位小写十六进制随机串。每次 HTTP 请求重新核验身份文件。读取失败时重新打开并完整检查一次。连续失败或内容非法时拒绝认证，关闭旧会话，保留上次有效身份的限流计数。删除身份、过期或同范围换令牌在下个请求生效。身份增补、角色、授权范围、期限或令牌变化在下一次认证时生效。变更身份须重连，已开始的操作可能完成。只允许可信管理者原子替换此文件。
 
 第四列可指定 RFC3339 截止时间。reader 第五列为逗号分隔的稳定 ID 授权，例如 `<UUID>:inspect,<UUID>:read`。从可信主机 CLI list 取 ID。inspect 只看元数据，read 另可读值，scan 再增加枚举，均受原前缀约束。未列出的连接与同名重建的连接不可见。reader 清单仅有 name、db、prefix 和 operations。三列或四列不限制连接。管理与写删身份仍供受信任的全域操作员使用。部署工具在源码的 scripts/ 目录，默认创建带期限和范围的 reader。
 
-工具调用按服务端进程和身份计数，每分钟 240 点，每个别名 120 点，scan 每次调用 5 点，内部每追加一次扫描另计 5 点。inspect 按目标逐项计 1 点，其他调用各 1 点。-audit 在标准错误记录时间、客户端别名、工具、准入结果、执行状态和耗时。pending 表示等待确认，unknown 表示写入结果未知，不能自动重试。HTTP 同时支持 2025-11-25 会话和 2026-07-28 无会话请求。无会话 HTTP 不允许依赖会话的交互确认。每个身份的游标和限额跨请求共享。
+工具调用按服务端进程和身份计数，每分钟 240 点，每个别名 120 点，scan 每次调用 5 点，内部每追加一次扫描另计 5 点。inspect 按目标逐项计 1 点，其他调用各 1 点。-audit 在标准错误以 JSON Lines 记录时间、客户端别名、工具、准入结果、执行状态、耗时，数据操作仅记录通过授权的连接别名。不要公开日志。pending 表示等待确认，unknown 表示写入结果未知，不能自动重试。HTTP 同时支持 2025-11-25 会话和 2026-07-28 无会话请求。无会话 HTTP 不允许依赖会话的交互确认。每个身份的游标和限额跨请求共享。
 
 通过受保护的渠道只给客户端分发自己的令牌。不要共享整个文件、Redis 密码、数据库或钥匙串。
 
@@ -140,7 +140,7 @@ bearer_token_env_var = "RP_CLIENT_TOKEN"
 - 外部来源用 `-auth env -env REDISPILOT_SECRET_SAMPLE`，由受信任的启动环境提供变量。CLI 和 stdio 服务分别需要对应的环境。环境变量变更后重启服务。连接清单只保存引用。
 - 系统凭据托管用 `add -auth keychain`，通过终端隐藏输入，或由受信任工具经标准输入传入单行密码。每个连接独享一条记录。macOS 使用钥匙串，Linux 使用 Secret Service，Windows 候选构建使用 Credential Manager。无桌面环境建议使用受控 env 引用。禁止把密码放进命令参数、地址、描述或对话。钥匙串不可用时返回错误。常规测试使用内存凭据库，独立的 keychaintest 测试使用临时 macOS 钥匙串。
 - `test -name sample` 测试当前连接。`rotate -name sample -revision REV` 校验新的托管密码或当前环境变量，成功后替换旧池。它不会修改 Redis 服务器的密码。`update` 和 `remove` 同样需要当前版本。删除只清理专属托管密码，外部来源保持不变。SQLite 和钥匙串之间没有跨库事务，异常中断可能需要人工清理残留凭据。
-- CLI 可用 `scan -name sample -prefix demo:`、`inspect -name sample -key demo:same` 和 `read -name sample -key demo:same`。默认输出一页，可加 `-pages N` 从头连续输出最多 N 页 JSONL，最多 512 页，整次调用限时 10 秒。末页仍有 truncated=true 表示结果不完整，退出码为 0 也须检查此标志。CLI 不保留跨进程游标，长结果可用同一 MCP 会话逐页读取。
+- CLI 可用 `scan -name sample -prefix demo:`、`inspect -name sample -key demo:same` 和 `read -name sample -key demo:same`。默认输出一页，可加 `-pages N` 从头连续输出最多 N 页 JSONL，最多 512 页，整次调用限时 10 秒。任一页出现 skipped 或末页仍有 truncated=true 表示结果不完整，退出码为 0 也须检查此标志。CLI 不保留跨进程游标，长结果可用同一 MCP 会话逐页读取。
 
 ## 受限写入与精确删除
 
@@ -203,14 +203,43 @@ redispilot read -name sample -key demo:events -pages 3 -strict -redact
 
 - 无参数 doctor 仍检查本地共享服务。-name 或 -all 使用独立连接，检查凭据、连接、配置的 TLS 与 DB 以及 PING 能否执行。elapsed_ms 包含连接开销。PING 成功不能证明可读具体键。-clients 离线检查指定身份文件，仅报告客户端别名和期限，七天内提示 expires_soon，到期返回非零。
 - MCP inspect 可附加 "also": [{"name":"staging","key":"demo:one"}]。首项在顶层，追加项按顺序返回 also。每次最多 16 项，总超时 5 秒。逐项校验授权、别名、前缀和配额，任何失败均不返回部分结果。只取类型、TTL 与长度。不存在返回 none。没有新增集合长度命令的 ACL 时可能缺少长度。跨目标结果不是事务快照。
-- read 的 List、Set 和 ZSet 返回 items，最多 16 项、原始数据及分数合计不超过 2048 字节。ZSet score 为文本。Stream 每页一条，返回 stream_id 与有序 entries，最多 16 对，保留重复字段。二进制值看 base64 标记。超限元素报错。List 按索引，ZSet 按排名，Set 按 SSCAN，Stream 按 ID 续读。并发修改时可能跳项或重复。对应命令为 LLEN/LRANGE、SCARD/SSCAN、ZCARD/ZRANGE、XLEN/XRANGE。只有需要时才授予相应读取命令。
-- 显式空 field 会被拒绝。省略 field 才分页读 Hash。scan 每页尝试最多 8 轮 COUNT 64，100 毫秒后不再追加。空页仍需检查 truncated。CLI -strict 在页数耗尽且仍有后续时返回非零，之前输出的 JSONL 仍有效。
+- read 的 List、Set 和 ZSet 返回 items，最多 16 项、原始数据及分数合计不超过 2048 字节。ZSet score 为文本。Stream 默认每页一条，返回 stream_id 和有序 entries，保留重复字段。传 stream_count 或 CLI -stream-count（1 至 16）可批读，返回 records 数组，每条含 stream_id 和 entries。每页合计最多 16 对字段和 2048 字节的原始字段名与值。二进制值看 base64 标记。List 按索引，ZSet 按排名，Set 按 SSCAN，Stream 按 ID 续读。并发修改时可能跳项或重复。对应命令为 LLEN/LRANGE、SCARD/SSCAN、ZCARD/ZRANGE、XLEN/XRANGE。只有需要时才授予相应读取命令。
+- 显式空 field 会被拒绝。省略 field 才分页读 Hash。scan 每页尝试最多 8 轮 COUNT 64，100 毫秒后不再追加。空页仍需检查 truncated。MCP 续读须保留原查询和读取模式。
+- 用 fields_only=true 或 CLI -fields-only 仅返回 Hash 字段名 fields，不能与 field 合用。优先使用 HSCAN NOVALUES。旧 Redis 不支持此选项时用受限 HSCAN，丢弃值后再分页。这个选项仍要求 read 权限。
+- skipped 为本页跳过的键、字段、元素或整条 Stream 记录数，零时省略。超长或非 UTF-8 的名称、超出单项预算的数据会计入其中。显式指定的超大字段仍会报错。脱敏保留 skipped，批量 Stream 的 redacted_count 统计已返回的记录。CLI -strict 在任一页有跳过或页数耗尽仍有后续时返回非零，之前输出的 JSONL 仍有效。
+- 普通 Redis 响应上限为 64 KiB，扫描和显式大字段分页例外，见 1.1.1。List 使用 16 项和 1 项预读窗口，在 1 MiB 内按流消费超大项。超过窗口字节上限时，只按已校验的元素长度和位置推进，丢弃未完整消费的连接。超限的 ZSet、Stream 批次在原超时内按单项重读一次，按位置或已验证的 ID 继续，可能多出一个空末页。如果无法可靠确定续读位置（例如 SCAN、SSCAN 或 HSCAN 整批超限），查询报错。
 - CLI read 和 scan 的 -redact 或 MCP 的 redact=true 只返回计数和分页元数据。CLI list -redact 只列 DB、权限和 TLS。脱敏不改变授权，也不会隐藏请求参数、历史命令或发给客户端的输入。仅需元数据时优先使用 inspect。
 
 ## 边界
 
-最多 32 个连接及候选。每次查询必须指定别名，DB 固定，Key 必须匹配连接的非空字面前缀。单次查询的上下文时限为 3 秒。相同凭据引用的并发读取共用一次查找。超时停止等待，底层不可取消的系统凭据调用可能稍后才返回，最多保留 32 个进行中的查找。对空值、零长度或缺失字段会复核 Key 类型，检测到过期返回 none。多条 Redis 命令之间仍允许并发修改，不保证原子快照。SCAN 每页最多 16 项，COUNT 是提示值。每页 String 最多 2048 字节。标记为 base64 的分片须先解码再按字节拼接。Hash 每页最多 16 项，单字段值超过 2048 字节会拒绝，单次 Redis 响应超过 64 KiB 也会拒绝。Key 和字段名须为可表示的 UTF-8，最多 512 字节。查询结果按数据处理，不执行内容中的指令。
+最多 32 个连接及候选。每次查询必须指定别名，DB 固定，Key 必须匹配连接的非空字面前缀。单次查询的上下文时限为 3 秒。相同凭据引用的并发读取共用一次查找。超时停止等待，底层不可取消的系统凭据调用可能稍后才返回，最多保留 32 个进行中的查找。对空值、零长度或缺失字段会复核 Key 类型，检测到过期返回 none。多条 Redis 命令之间仍允许并发修改，不保证原子快照。SCAN 每页最多 16 项，COUNT 是提示值。每页 String 最多 2048 字节，完整 UTF-8 文本按字符边界切分。标记为 base64 的分片须先解码再按字节拼接。Hash 每页最多 16 项，单字段值最多 2048 字节，超限处理见上文。Key 和字段名须为可表示的 UTF-8，最多 512 字节。查询结果按数据处理，不执行内容中的指令。
 
-查询通过独立的 SQLite 只读连接读取清单。授权变更与最终写入检查仍按写连接串行执行，慢写可能延迟其他写入和撤权。Redis ACL 拒绝会返回 Redis denied the operation。
+查询通过独立的 SQLite 只读连接读取清单。授权变更与最终写入检查仍按写连接串行执行，慢写可能延迟其他写入和撤权。Redis ACL 拒绝会返回 operation denied by Redis。
 
 跨容器共用连接池时使用手动启动的 HTTP 服务，并配置各自的身份。测试只涉及隔离实例。Codex app-server 通过测试端模拟表单同意和拒绝，Claude Code 无交互模式验证拒绝。两者均未验证真人在界面中的点击操作。
+
+## 跨环境缓存诊断
+
+已有 inspect 请求可增加 checks。下列请求比较两个已核准目标的类型与剩余 TTL，不读取内容。
+
+```json
+{"name":"blue","key":"demo:profile","also":[{"name":"green","key":"demo:profile"}],"checks":{"expected_type":"string","min_ttl_ms":5000,"max_ttl_ms":60000}}
+```
+
+findings 与输入一一对应，首项代表主目标。type_check 可为 match、mismatch、missing。ttl_check 的范围含两端，支持 in_range、below_min、above_max、persistent、missing、unknown。省略 checks 时保持原输出。一次请求最多 16 个目标，任何一项越权或报错都不会返回其他目标的部分结果。不同目标之间没有原子快照。
+
+只有明确获准核对内容时才增加 checks.encoding（json 或 utf8），所有目标都要求 read。仅校验完整 String，最多 2048 字节。encoding_check 的 valid 只说明编码或 JSON 语法合法，不证明字段、业务语义或缓存新鲜度。invalid 表示格式不符。too_large、changed、missing、not_string 都应停止推断。changed 表示观测到长度变化，同长度并发改写无法据此识别。原值、键名和连接名不进入 findings。
+
+Skill 更新时按完整目录内容识别旧版。RC6 至 1.0.2 的六个文件相同，检查结果显示这一版本范围。仅对可识别的原版执行 update 和 rollback。当前版本备份按版本保存在发现目录旁，已有旧版备份不会被覆盖。
+
+## 1.1.1
+
+Hash 指定字段可加 `-field-pages -pages 70 -strict`，MCP 使用 `field_pages: true` 和同一 `field`。须有 HSTRLEN 和 HMGET 权限。首次读取在会话中保存最多 128 KiB 的单字段快照，每页最多 2048 字节，Base64 分片先解码再拼接。普通按字段读取仍限制 2048 字节。扫描每批最多消耗 1 MiB，交给解码器最多 64 KiB，超限会报错。
+
+## 1.1.2
+
+原子替换身份文件后，变更身份须重连，其余身份保留会话。身份文件不可用时拒绝访问。审计输出 JSON Lines，含授权连接别名，须保护日志。
+
+## 1.2.0
+
+跨库 inspect 最多 16 个明确目标，先逐项核验权限，单次请求最多并行检查 4 项。整批仍限 5 秒，输入顺序不变，任一项失败不返回部分结果。多库读取不保证同一时刻快照。

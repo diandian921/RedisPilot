@@ -1,4 +1,4 @@
-"""Verify recovery using isolated state and the current / seven previous Mac builds."""
+"""Verify recovery using isolated state and the current and previous Mac builds."""
 from release_version import VERSION
 import hashlib
 import json
@@ -12,6 +12,12 @@ import time
 
 BIN = Path("bin/redispilot").resolve()
 PREVIOUS = {
+    "1.1.2": "79fcba9c95492f7855c6cfb126c7d48d60fddec086e7ea7cfe3c004077f14ec1",
+    "1.1.1": "a2fa2d0a8cc41ab8ada4977ce09b25a3c6fba58d46d911012cf8c14910ad9166",
+    "1.1.0": "772983af5b80c4160ac4c1a3fdb3a78fcf491eb439eb9995810faf030ac4bbbf",
+    "1.0.2": "b39f07570999740103a1be14add3e35385bbcf35c12573ca46a126f4305e909f",
+    "1.0.1": "c63bfc1ddff87da524845d4228f03dd84ec6b7c7c0207e539795164558bb83d2",
+    "1.0.0": "45a46f621b1cd07e54945b0137dbc95c91d03d9e7f0ee1e546d1abbdaefc7407",
     "1.0.0-rc.6": "772dd0e5ecb85ed7b2cd31fc97a9a3aacf4c46174adb58e4234fba955d2299b4",
     "1.0.0-rc.5": "7d7c9ed6218fb2136b882276e57698a3c297352ad40064dc079cee33c44ecd63",
     "1.0.0-rc.4": "f9641b5d5e3652a3c3e345a29bfbe757e03116629bd7bf82b091ca1992595f97",

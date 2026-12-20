@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	admission "redispilot/internal/mcp"
-	"redispilot/internal/policy"
-	"redispilot/internal/registry"
-	bundle "redispilot/internal/setup"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
+	"github.com/diandian921/RedisPilot/internal/policy"
+	"github.com/diandian921/RedisPilot/internal/registry"
+	bundle "github.com/diandian921/RedisPilot/internal/setup"
 )
 
+// gate:test reader-scope
 func TestReaderScope(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -95,10 +97,12 @@ func TestReaderScope(t *testing.T) {
 	if out.Code != http.StatusUnauthorized {
 		t.Fatal("malformed client file must fail closed")
 	}
-	if (policy.Scope{}).Allows("", "delete") {
+	if (policy.Scope{}).Allows("", policy.Delete) {
 		t.Fatal("invalid action")
 	}
 }
+
+// gate:test admission
 func TestAdmission(t *testing.T) {
 	now := time.Now()
 	var l admission.Limiter
@@ -119,7 +123,7 @@ func TestAdmission(t *testing.T) {
 		t.Fatal("window")
 	}
 	var buf bytes.Buffer
-	handler := l.Gate("lab", &buf)(func(context.Context, string, mcp.Request) (mcp.Result, error) { return nil, nil })
+	handler := l.Gate("lab", &buf, nil)(func(context.Context, string, mcp.Request) (mcp.Result, error) { return nil, nil })
 	_, _ = handler(t.Context(), "tools/call", &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "private", Arguments: json.RawMessage(`{"name":"sensitive"}`)}})
 	if strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "sensitive") || !strings.Contains(buf.String(), "unknown") {
 		t.Fatal("audit")
@@ -144,6 +148,7 @@ func TestAdmission(t *testing.T) {
 	check(t, call(t.Context(), b, "inspect", KeyInput{r.Name, "d:x"}, &Page{}))
 }
 
+// gate:test stateless20260728
 func TestStateless20260728(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)
@@ -177,6 +182,8 @@ func TestStateless20260728(t *testing.T) {
 		t.Fatal("unconfirmed mutation")
 	}
 }
+
+// gate:test bundle-protection
 func TestBundleProtection(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "skills")
 	manage := func(action string) error { return bundle.Manage(root, action, version, swapConfig) }

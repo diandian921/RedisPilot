@@ -6,12 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	wire "redispilot/internal/redis"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/diandian921/RedisPilot/internal/wire"
 )
 
 type testVault struct {
@@ -35,6 +36,7 @@ func (v *testVault) put(id, value string) error {
 }
 func (v *testVault) remove(id string) error { delete(v.values, id); return nil }
 
+// gate:test credentials
 func TestCredentials(t *testing.T) {
 	ctx := t.Context()
 	const marker = "RP_TEST_ONLY_8462"
@@ -144,6 +146,8 @@ func TestRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// gate:test policy
 func TestPolicy(t *testing.T) {
 	base := Connection{Name: "sample", Address: "127.0.0.1:6379", Prefix: "order:", Auth: "none"}
 	for _, change := range []func(*Connection){

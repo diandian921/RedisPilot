@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/diandian921/RedisPilot/internal/policy"
 )
 
+// gate:test httppolicy-matrix
 func TestHTTPPolicyMatrix(t *testing.T) {
 	d := deployment{manage: true, interactive: true, writeID: "a", deleteID: "b"}
 	for _, tc := range []struct {
-		role           string
+		role           policy.Role
 		manage, mutate bool
 	}{
 		{"reader", false, false}, {"manager", true, false}, {"operator", false, true}, {"admin", true, true},

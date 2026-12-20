@@ -10,14 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	bundle "redispilot/internal/setup"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/term"
+
+	"github.com/diandian921/RedisPilot/internal/policy"
+	"github.com/diandian921/RedisPilot/internal/registry"
+	bundle "github.com/diandian921/RedisPilot/internal/setup"
 )
 
 type quietLogger struct{}
@@ -73,227 +75,104 @@ func run(ctx context.Context, args []string) error {
 	case "auto", "local", "status", "doctor":
 		return localCommand(ctx, *dir, cmd, args)
 	}
-	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	var c Connection
-	var d deployment
-	var network httpConfig
-	var readOnly, strict, redact bool
-	var also []KeyInput
-	var outDir, source, skillAction string
-	var pages int
-	var env, key, field, cursor string
-	if cmd != "serve" && cmd != "http" && cmd != "export" && cmd != "list" && cmd != "skill" {
-		f.StringVar(&c.Name, "name", "", "connection alias")
-	}
-	if cmd == "serve" || cmd == "http" || cmd == "write" || cmd == "delete" {
-		f.StringVar(&d.writeID, "allow-write", "", "permit write for one stable connection ID")
-		f.StringVar(&d.deleteID, "allow-delete", "", "permit deletion for one stable connection ID")
-	}
-	switch cmd {
-	case "skill":
-		f.StringVar(&skillAction, "action", "install", "install, check, update or rollback")
-		f.StringVar(&outDir, "out", "", "explicit local skills root")
-	case "write", "delete":
-		f.StringVar(&c.Revision, "revision", "", "current revision from list")
-		f.StringVar(&key, "key", "", "one literal key")
-		if cmd == "write" {
-			f.StringVar(&field, "field", "", "Hash field for hset, otherwise set a String. Value is read from stdin")
-		}
-	case "serve", "http":
-		if cmd == "http" {
-			network.flags(f)
-		}
-		f.BoolVar(&d.audit, "audit", false, "log tool outcome and duration to stderr")
-		f.BoolVar(&d.noSkill, "no-skill", false, "disable Skill publication when installed locally")
-		f.BoolVar(&d.interactive, "interactive", false, "trust client form elicitation for human approval")
-		f.BoolVar(&d.manage, "manage", false, "expose local connection management")
-	case "add", "approve", "import":
-		if cmd == "import" {
-			f.StringVar(&source, "file", "", "redacted JSON export")
-		}
-		f.BoolVar(&readOnly, "read-only", false, "explicitly prohibit temporary mutations")
-		f.StringVar(&c.Address, "address", "", "host:port or absolute socket")
-		f.Func("db", "fixed Redis DB (decimal)", func(input string) error {
-			n, err := strconv.ParseUint(input, 10, 16)
-			if err != nil {
-				return errInvalid
-			}
-			c.DB = int(n)
-			return nil
-		})
-		f.BoolVar(&c.TLS, "tls", false, "verify server using TLS")
-		f.StringVar(&c.Prefix, "prefix", "", "mandatory literal key prefix")
-		f.StringVar(&c.Auth, "auth", "", "none, env, or keychain (add or import)")
-		f.StringVar(&env, "env", "", "approved REDISPILOT_SECRET_* variable")
-		f.StringVar(&c.Username, "username", "", "Redis ACL username")
-		f.StringVar(&c.Description, "description", "", "purpose")
-	case "remove", "rotate", "update":
-		f.StringVar(&c.Revision, "revision", "", "current revision from list")
-		if cmd == "update" {
-			f.StringVar(&c.Description, "description", "", "new description")
-		}
-	case "export", "list", "test":
-	case "scan":
-		f.StringVar(&c.Prefix, "prefix", "", "literal key prefix")
-	case "read", "inspect":
-		f.StringVar(&key, "key", "", "exact key")
-		if cmd == "read" {
-			f.StringVar(&field, "field", "", "optional Hash field")
-		}
-	default:
-		global.Usage()
-		return errInvalid
-	}
-	if cmd == "inspect" {
-		f.Func("also", "additional alias=key to compare (repeat up to 15 times)", func(raw string) error {
-			name, k, ok := strings.Cut(raw, "=")
-			if !ok || len(also) >= 15 {
-				return errInvalid
-			}
-			also = append(also, KeyInput{name, k})
-			return nil
-		})
-	}
-	if cmd == "list" || cmd == "scan" || cmd == "read" {
-		f.BoolVar(&redact, "redact", false, "omit identifiers and content from output")
-	}
-	if cmd == "scan" || cmd == "read" {
-		f.BoolVar(&strict, "strict", false, "fail if the last emitted page is incomplete")
-		f.IntVar(&pages, "pages", 1, "maximum JSONL pages (1 to 512)")
-	}
-	if err = f.Parse(args); err != nil {
+	var options commandOptions
+	if err := options.parse(cmd, *dir, args, global.Usage); err != nil {
 		return err
 	}
-	f.Visit(func(v *flag.Flag) {
-		if v.Name == "field" && field == "" {
-			err = errors.New("field must be nonempty when specified")
-		}
-	})
-	if err != nil {
-		return err
-	}
-	if f.NArg() != 0 || *dir == "" || (cmd != "serve" && cmd != "http" && cmd != "export" && cmd != "list" && cmd != "skill" && !aliasPattern.MatchString(c.Name)) {
-		return errInvalid
-	}
+	return options.execute(ctx, *dir, cmd)
+}
+
+func (o commandOptions) execute(ctx context.Context, dir, cmd string) error {
 	if cmd == "skill" {
-		if skillAction == "install" {
-			return installSkill(outDir)
+		if o.skillAction == "install" {
+			return installSkill(o.outDir)
 		}
-		return bundle.Manage(outDir, skillAction, version, swapConfig)
+		return bundle.Manage(o.outDir, o.skillAction, version, swapConfig)
 	}
 	if cmd == "import" {
-		if err := verifyImport(source, c); err != nil {
+		if err := verifyImport(o.source, o.connection); err != nil {
 			return err
 		}
-		readOnly = true
+		o.readOnly = true
 	}
-	if readOnly {
-		c.Access = locked
+	if o.readOnly {
+		o.connection.Access = locked
 	}
-	p, err := openPilot(*dir, systemVault{})
+	p, err := openPilot(dir, systemVault{})
 	if err != nil {
 		return err
 	}
 	defer p.close()
-	id := Identity{c.Name, c.Revision}
+	id := Identity{o.connection.Name, o.connection.Revision}
 	switch cmd {
 	case "http":
-		return serveHTTP(ctx, p, d, network)
+		return serveHTTP(ctx, p, o.deployment, o.network)
 	case "serve":
-		server, err := newServer(p, d)
+		server, err := newServer(p, o.deployment)
 		if err != nil {
 			return err
 		}
 		return server.Run(ctx, &mcp.StdioTransport{})
 	case "write", "delete":
-		w := Write{Identity: id, Key: key, Action: cmd, Field: field}
-		if cmd == "write" {
-			w.Action = "set"
-			if field != "" {
-				w.Action = "hset"
-			}
-			b, err := io.ReadAll(io.LimitReader(os.Stdin, chunk+1))
-			if err != nil || len(b) > chunk {
-				return errInvalid
-			}
-			w.Value = string(b)
-		}
-		return emit(p.mutate(ctx, d, w, nil))
+		return o.mutation(ctx, p, cmd, id)
 	case "export":
 		items, err := p.list(ctx, false)
 		return emit(exportConnections(items.Connections), err)
 	case "list":
-		if redact {
-			rows, e := p.active(ctx)
-			return emit(maskedCatalog(rows), e)
-		}
-		return emit(p.list(ctx, true))
+		return o.listConnections(ctx, p)
 	case "approve", "add", "import":
-		var value string
-		if c.Auth == "keychain" {
-			if env != "" || cmd == "approve" {
-				return errInvalid
-			}
-			value, err = inputSecret()
-			if err != nil {
-				return err
-			}
-		}
-		return emit(p.create(ctx, newRecord(c, env), value, cmd == "approve"))
+		return o.registerConnection(ctx, p, cmd)
 	case "test", "rotate":
-		r, err := p.db.get(ctx, c.Name, false)
-		if err != nil {
-			return err
-		}
-		if cmd == "test" {
-			return emit(r.Connection, p.probe(ctx, r, ""))
-		}
-		if id.Revision != r.Revision {
-			return errConflict
-		}
-		var value string
-		if r.Auth == "keychain" {
-			value, err = inputSecret()
-			if err != nil {
-				return err
-			}
-		}
-		return emit(p.rotate(ctx, id, value))
+		return o.checkCredential(ctx, p, cmd, id)
 	case "update":
-		return emit(p.update(ctx, Update{id, c.Description}))
+		return emit(p.update(ctx, Update{id, o.connection.Description}))
 	case "remove":
 		return emit(p.remove(ctx, id))
 	case "inspect":
-		return emit(p.compare(ctx, Inspect{KeyInput{c.Name, key}, also}))
+		return emit(p.inspectTool(ctx, inspectOptions{Inspect: Inspect{KeyInput{o.connection.Name, o.key}, o.also}, Checks: o.checks}))
 	case "read", "scan":
-		// Cursors belong to one process. Bound the whole CLI request too.
-		if pages < 1 || pages > 512 {
-			return errInvalid
-		}
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		for range pages {
-			var out Page
-			if cmd == "read" {
-				out, err = p.read(ctx, Read{KeyInput{c.Name, key}, field, cursor})
-			} else {
-				out, err = p.scan(ctx, Scan{c.Name, c.Prefix, cursor})
-			}
-			if err != nil {
-				return err
-			}
-			cursor = out.Cursor
-			out.Cursor = ""
-			if err = emit(out.mask(redact), nil); err != nil || cursor == "" {
-				return err
-			}
-		}
-		if strict {
-			return errors.New("result truncated; raise -pages or narrow the query")
-		}
-		return nil
+		return o.paginate(ctx, p, cmd)
 	}
 	return errInvalid
+}
+
+func (o commandOptions) paginate(ctx context.Context, p *pilot, cmd string) error {
+	var err error
+	var cursor string
+	// Cursors belong to one process. Bound the whole CLI request too.
+	if o.pages < 1 || o.pages > 512 {
+		return errInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	skipped := 0
+	for range o.pages {
+		var out Page
+		if cmd == "read" {
+			out, err = p.readPage(ctx, readOptions{Read: Read{KeyInput{o.connection.Name, o.key}, o.field, cursor}, FieldPages: o.fieldPages, FieldsOnly: o.fieldsOnly, StreamCount: o.streamCount})
+		} else {
+			out, err = p.scan(ctx, Scan{o.connection.Name, o.scanPrefix, cursor})
+		}
+		if err != nil {
+			return err
+		}
+		cursor = out.Cursor
+		out.Cursor = ""
+		skipped += out.Skipped
+		if err = emit(out.Mask(o.redact), nil); err != nil {
+			return err
+		}
+		if cursor == "" {
+			break
+		}
+	}
+	if o.strict && skipped > 0 {
+		return fmt.Errorf("incomplete result: %d items skipped", skipped)
+	}
+	if o.strict && cursor != "" {
+		return errors.New("result truncated; raise -pages or narrow the query")
+	}
+	return nil
 }
 func Main() {
 	redis.SetLogger(quietLogger{})
@@ -301,4 +180,64 @@ func Main() {
 		fmt.Fprintln(os.Stderr, "RedisPilot:", err)
 		os.Exit(1)
 	}
+}
+
+func (o commandOptions) mutation(ctx context.Context, p *pilot, cmd string, id Identity) error {
+	w := Write{Identity: id, Key: o.key, Action: policy.Action(cmd), Field: o.field}
+	if cmd == "write" {
+		w.Action = policy.Set
+		if o.field != "" {
+			w.Action = policy.HSet
+		}
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, chunk+1))
+		if err != nil || len(b) > chunk {
+			return errInvalid
+		}
+		w.Value = string(b)
+	}
+	return emit(p.mutate(ctx, o.deployment, w, nil))
+}
+
+func (o commandOptions) listConnections(ctx context.Context, p *pilot) error {
+	if o.redact {
+		rows, e := p.active(ctx)
+		return emit(maskedCatalog(rows), e)
+	}
+	return emit(p.list(ctx, true))
+}
+
+func (o commandOptions) registerConnection(ctx context.Context, p *pilot, cmd string) error {
+	var value string
+	var err error
+	if o.connection.Auth == registry.Keychain {
+		if o.env != "" || cmd == "approve" {
+			return errInvalid
+		}
+		value, err = inputSecret()
+		if err != nil {
+			return err
+		}
+	}
+	return emit(p.create(ctx, newRecord(o.connection, o.env), value, cmd == "approve"))
+}
+
+func (o commandOptions) checkCredential(ctx context.Context, p *pilot, cmd string, id Identity) error {
+	r, err := p.db.get(ctx, o.connection.Name, false)
+	if err != nil {
+		return err
+	}
+	if cmd == "test" {
+		return emit(r.Connection, p.probe(ctx, r, ""))
+	}
+	if id.Revision != r.Revision {
+		return errConflict
+	}
+	var value string
+	if r.Auth == registry.Keychain {
+		value, err = inputSecret()
+		if err != nil {
+			return err
+		}
+	}
+	return emit(p.rotate(ctx, id, value))
 }

@@ -1,3 +1,4 @@
+// gate:file skill
 package app
 
 import (
@@ -5,11 +6,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	bundle "redispilot/internal/setup"
-
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	bundle "github.com/diandian921/RedisPilot/internal/setup"
 )
 
 var skillBody = bundle.Body("SKILL.md")
@@ -36,6 +37,7 @@ type skillResult struct {
 	Skill      *manifest  `json:"skill,omitempty"`
 }
 
+// gate:function register-skill
 func registerSkill(s *mcp.Server) error {
 	// This skill deliberately has just two single-line plain frontmatter fields.
 	meta := map[string]string{}
@@ -78,6 +80,7 @@ func registerSkill(s *mcp.Server) error {
 }
 
 // Export into an explicit skills root without overwriting a local customization.
+// gate:function install-skill
 func installSkill(root string) error {
 	return bundle.Manage(root, "install", version, swapConfig)
 }

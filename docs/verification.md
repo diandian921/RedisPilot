@@ -13,6 +13,12 @@ python3 -B .verify/quality_test.py
 python3 -B tests/answers_test.py
 ```
 
+## 分发验证
+
+本地完整验收需要 staticcheck v0.8.2 和 govulncheck v1.11.0，也可设置 STATICCHECK、GOVULNCHECK 指向独立工具目录。每个验收目录只允许一个运行中的 accept.sh。中断后先确认进程和容器已退出，再清理遗留的空锁目录。
+
+公开 CI 用临时 GOBIN 验证安装入口。新增静态分析任务覆盖 Staticcheck 及六个目标的 govulncheck。发布工作流复用 CI，在 macOS 构建含钥匙串支持的两个 Mac 包和四个 Linux、Windows 包，再按 Go 构建信息核对目标、cgo 和依赖。分支手动运行仅上传构建产物。匹配版本的 v 标签才可生成 GitHub 草稿，公开发布需人工决定。历史包、个人客户端和钥匙串验收只在隔离的本地环境运行。
+
 ## 公开 CI
 
 在 macOS 和 Linux 执行 PYTHON=python3.12 sh .verify/public.sh。包括格式、模块、vet、Go 竞态、Python 反例、版本一致性及隔离安装检查。GitHub Actions 另有 Windows 原生构建、临时目录 SQLite 和随机凭据读写任务。已配置任务不代表对应平台已实测通过。公开 CI 不需要历史包、用户凭据、客户端或付费模型。
@@ -35,7 +41,7 @@ python3.12 -B .verify/quality.py dist/coverage-$(date +%s)
 ```
 
 - 默认与 keychaintest 两轮 Go 竞态测试的语句覆盖率各至少 85%。同一源码和标签下，将后者与安装、自动共享、Codex 三模式的独立进程计数按代码块取并集，至少 90%。不合并 Linux、Windows、Claude 或其他构建。任何测试跳过、缺少必需场景、计数为空或块位置与语句数不一致都阻断验收。
-- 合并后按文件分别要求 95%。范围为 config.go、core.go、pools.go、keychain_darwin.go、permissions_unix.go、http.go、server.go、mutation.go、compare.go 和 skill.go，以及 internal 下的 scope.go、limit.go、guard.go 和 expiry.go。Skill 注册和安装、授权、凭据轮换、写前检查、实际写入、连接记录增改删等关键函数也分别要求 95%。按原始语句数比较。精确清单见 .verify/quality.py。metrics.csv 列出分子、分母和阈值，coverage.html 标出未命中代码。
+- 合并后按文件分别要求 95%。范围包括 session.go、diagnosis/checks.go、config.go、core.go、pools.go、keychain_darwin.go、permissions_unix.go、http.go、server.go、mutation.go、compare.go 和 skill.go，以及 internal 下的 scope.go、limit.go、guard.go 和 expiry.go。Skill 注册和安装、授权、凭据轮换、写前检查、实际写入、连接记录增改删等关键函数也分别要求 95%。按原始语句数比较。精确清单见 .verify/quality.py。metrics.csv 列出分子、分母和阈值，coverage.html 标出未命中代码。
 - 校验授权、审批绑定、撤权、并发写入、作用域和 ACL、连接身份、凭据补偿及私有存储时还要求对应测试通过。跨端 Claude 撤权以实际工具拒绝和原值保留为准。语句命中不衡量所有条件组合。
 
 ## 自主加载复验
@@ -68,8 +74,34 @@ python3 .verify/brew_smoke.py
 sh .verify/linux_smoke.sh
 ```
 
-upgrade.py 与 recovery.py 核对 dist 中保留的 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4、1.0.0-rc.5 和 1.0.0-rc.6 Intel Mac 候选包哈希。可以通过 RP_TEST_PREVIOUS 指向同一 0.3.0 归档。脚本使用临时目录，验证升级回退、迁移进程中断、旧版意外停止、重新握手与空闲退出。
+upgrade.py 与 recovery.py 核对 dist 中保留的 0.3.0、1.0.0-rc.1、1.0.0-rc.2、1.0.0-rc.3、1.0.0-rc.4、1.0.0-rc.5、1.0.0-rc.6、1.0.0、1.0.1 和 1.0.2 Intel Mac 候选包哈希。可以通过 RP_TEST_PREVIOUS 指向同一 0.3.0 归档。脚本使用临时目录，验证升级回退、迁移进程中断、旧版意外停止、重新握手与空闲退出。
 
 自动共享脚本使用临时后台并主动模拟崩溃。配置脚本验证同版本不同安装路径间切换及回退，真实跨版本测试见 upgrade.py。Homebrew 测试复制本机 brew 到临时前缀，通过本地 tap 安装。Linux 测试沿用上述 Docker 环境，需可安装 Debian 的 Redis、D-Bus 与 GNOME Keyring 包。所有测试只用虚构数据。
 
 仅在隔离 Windows 测试账户下可用 `go test -tags keychaintest -run '^TestWindowsCredentialManager$' ./internal/app` 进行凭据写入、读取和删除验证。该用例使用随机记录并清理。Windows 数据目录、数据库及 HTTP 身份文件的 ACL 仅允许当前用户、SYSTEM 和本机管理员访问。未实机验收前不要用于业务凭据。
+
+## 1.0.1 读取回归
+
+在仓库根目录运行 `go test -race -count=1 -run 'Test(TextBoundaries|MixedPages|StreamRecovery|ReadModes|RegistryCapacity|ReadPageLimits|StreamLimitHeader)$' ./...`。这些测试使用独立 Redis 和临时清单。完整质量检查要求默认与 keychaintest 两轮都执行这些用例。
+
+检查 2、3、4 字节字符的所有跨页位置以及二进制还原。混合数据必须保留正常项并报告跳过数。Stream 连续写入小记录、66,000 字节记录及后续记录，检查前后 ID、遗漏计数与游标终止。另测字段名模式、批量预算、越权拒绝、脱敏、严格退出码和 32 条连接满额时的重名判断。
+
+## 1.1.0 行为门槛
+
+.verify/gates.json 保存要求的行为标识和关键子场景。Go 源码中的 gate:file、gate:function、gate:test 标注将标识绑定到当前文件、函数和用例。测试文件和函数改名时保留标识，缺失、重复、错位或测试未通过会阻断验收。测试记录按包名和测试名联合核对。两个入口均实际运行，再校验各轮覆盖块完全一致。
+
+对两个独立 DB 检查有效 JSON、无效内容、永久键、缺失键、类型不符、超长内容和无效二进制。反例还包括 inspect 身份申请内容校验、批量查询中途被拒、Redis ACL 禁止 GETRANGE 和受限身份误传写删配置。Skill 验收覆盖 RC5 和 1.0.2 的原件以及自定义修改保护。
+
+## 1.1.1
+
+回归 Redis 7.2 超大 Hash、Set、SCAN、旧版字段名回退、游标模式绑定、中文分片和二进制快照，覆盖 70,000 字节、128 KiB 临界值和超过 1 MiB 拒绝。
+
+## 1.1.2
+
+验证同时间戳换令牌、角色与授权更新、旧会话失效、未变更身份、文件异常拒绝和审计脱敏。
+
+## 1.2.0
+
+补测 7 元素窗口和第 17 个预读项越界，核对分页总数、连接复用、跳过计数及末项可达。身份文件读取失败重试一次，连续失败时拒绝旧凭据并保留限流。临时注册的普通工具及受限工具均须自动出现在对应审计范围内。未知动作和无效授权不得放行。
+
+16 个目标并发上限为 4。验证顺序、限流、取消、部分拒绝、不重试、嵌套事务、缺表和数据库已关闭时拒绝写入。

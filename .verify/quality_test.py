@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import quality as q
+from gate_index import discover
 
 
 class GateTests(unittest.TestCase):
@@ -25,11 +26,11 @@ class GateTests(unittest.TestCase):
         self.assertEqual(q.score(q.merge(base, {"a": (2, 1), "b": (1, 1)})), (3, 3))
 
     def test_missing_or_malformed_evidence(self):
-        block = "redispilot/core.go:1.1,1.2 1 1\n"
+        block = q.MODULE+"core.go:1.1,1.2 1 1\n"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test.out"
             for contents in ("", "mode: count\n" + block, "mode: atomic\n" + block * 2,
-                             "mode: atomic\nredispilot/core.go:1.1,1.2 1 0\n"):
+                             "mode: atomic\n"+q.MODULE+"core.go:1.1,1.2 1 0\n"):
                 path.write_text(contents)
                 with self.assertRaises(ValueError):
                     q.read_profile(path)
@@ -41,7 +42,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(q.profile_layout(stream), ({"m/a/a.go", "m/a/b.go"}, 2))
 
     def test_two_test_packages(self):
-        a = "redispilot/main.go"
+        a = q.MODULE+"main.go"
         row = a + ":1.1,1.2 2 "
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "profile"
@@ -58,7 +59,7 @@ class GateTests(unittest.TestCase):
                     q.read_profile(path, suites=2)
 
     def test_package_profiles(self):
-        file="redispilot/main.go"
+        file=q.MODULE+"main.go"
         line=file+":1.1,1.2 1 "
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"profile"
@@ -69,18 +70,27 @@ class GateTests(unittest.TestCase):
             path.write_text("mode: atomic\n"+line+"0\n"+line+"1\n")
             self.assertEqual(q.score(q.read_profile(path,zero_profiles={file})),(1,1))
             with self.assertRaises(ValueError):
-                q.read_profile(path,zero_profiles={"redispilot/internal/app/core.go"})
+                q.read_profile(path,zero_profiles={q.MODULE+"internal/app/core.go"})
 
     def test_missing_policy_cases(self):
         required = q.required_tests(False)
-        self.assertIn("TestGrantBoundaries/stale", required)
-        self.assertIn("TestRotationFailures/vault", required)
+        self.assertTrue(any(t.endswith("/stale") for t in required))
+        self.assertTrue(any(t.endswith("/vault") for t in required))
         q.verify_tests(required, False)
         for name in required:
             with self.assertRaises(ValueError):
                 q.verify_tests(required - {name}, False)
         with self.assertRaises(ValueError):
             q.verify_tests(required, True)
+
+    def test_gate_identity_survives_renames(self):
+        marker = "// gate:test bounded-read\nfunc TestNewName(t *testing.T) {}"
+        sample = ("internal/another/read_test.go", marker)
+        self.assertEqual(discover([sample])[("test", "bounded-read")], (sample[0], "TestNewName"))
+        with self.assertRaises(ValueError):
+            discover([sample, sample])
+        with self.assertRaises(ValueError):
+            discover([(sample[0], marker.splitlines()[0])])
 
     def test_missing_functions(self):
         with self.assertRaises(ValueError):

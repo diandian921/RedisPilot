@@ -14,6 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/diandian921/RedisPilot/internal/policy"
 )
 
 func lab(t *testing.T) (*pilot, *redis.Client, Connection, deployment) {
@@ -34,6 +36,8 @@ func helperClient(t *testing.T, cmd *exec.Cmd, handler func(context.Context, *mc
 	t.Cleanup(func() { s.Close() })
 	return s
 }
+
+// gate:test once-and-permanent
 func TestOnceAndPermanent(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")
@@ -138,6 +142,7 @@ func TestOnceAndPermanent(t *testing.T) {
 	}
 }
 
+// gate:test policy-boundaries
 func TestPolicyBoundaries(t *testing.T) {
 	p, c, r, d := lab(t)
 	ctx := t.Context()
@@ -203,12 +208,14 @@ func TestPolicyBoundaries(t *testing.T) {
 		t.Fatal("denied request changed data")
 	}
 }
+
+// gate:test redis-acl
 func TestRedisACL(t *testing.T) {
 	p, c, r, d := lab(t)
 	ctx := t.Context()
 	check(t, c.Set(ctx, "d:test", "v", time.Minute).Err())
 	check(t, c.Do(ctx, "ACL", "SETUSER", "default", "-del", "-set", "-hset").Err())
-	for _, action := range []string{"delete", "set"} {
+	for _, action := range []policy.Action{policy.Delete, policy.Set} {
 		_, err := p.mutate(ctx, d, Write{Identity: Identity{r.Name, r.Revision}, Key: "d:test", Action: action}, func(context.Context, string) bool { return true })
 		if !errors.Is(err, errACL) {
 			t.Fatalf("%s: %v", action, err)
@@ -219,6 +226,7 @@ func TestRedisACL(t *testing.T) {
 	}
 }
 
+// gate:test challenge-binding
 func TestChallengeBinding(t *testing.T) {
 	q := challenges[Write]{items: map[string]challenge[Write]{}}
 	s, other := new(mcp.ServerSession), new(mcp.ServerSession)
@@ -250,6 +258,7 @@ func TestChallengeBinding(t *testing.T) {
 	}
 }
 
+// gate:test unknown-outcome-not-replayed
 func TestUnknownOutcomeNotReplayed(t *testing.T) {
 	ctx := t.Context()
 	p, c, r, d := lab(t)

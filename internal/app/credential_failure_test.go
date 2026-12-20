@@ -32,6 +32,7 @@ func (v *faultVault) remove(id string) error {
 	return v.testVault.remove(id)
 }
 
+// gate:test rotation-failures
 func TestRotationFailures(t *testing.T) {
 	ctx := t.Context()
 	v := &faultVault{testVault: testVault{values: map[string]string{}}}
@@ -119,6 +120,7 @@ func TestRotationFailures(t *testing.T) {
 	check(t, p.probe(ctx, got, ""))
 }
 
+// gate:test credential-policy
 func TestCredentialPolicy(t *testing.T) {
 	ctx := t.Context()
 	p := local(t, filepath.Join(t.TempDir(), "state"), nil)
@@ -182,6 +184,7 @@ func TestCredentialPolicy(t *testing.T) {
 	}
 }
 
+// gate:test pool-failures
 func TestPoolFailures(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -207,6 +210,7 @@ func TestPoolFailures(t *testing.T) {
 
 // Simulate the other caller publishing a pool while a keychain lookup is
 // blocked. The slow caller must reuse the winner or reject a new revision.
+// gate:test concurrent-pool-publication
 func TestConcurrentPoolPublication(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		ctx := t.Context()
@@ -257,6 +261,7 @@ func TestConcurrentPoolPublication(t *testing.T) {
 
 // Model the interval in close() after the owner stops accepting clients but
 // before it closes SQLite. A late keychain result cannot resurrect the pool.
+// gate:test shutdown-during-lookup
 func TestShutdownDuringLookup(t *testing.T) {
 	ctx := t.Context()
 	v := &pausedVault{entered: make(chan struct{}), resume: make(chan struct{})}

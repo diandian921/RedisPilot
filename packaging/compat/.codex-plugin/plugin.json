@@ -1,1 +1,1 @@
-{"name":"redispilot","version":"1.0.0","description":"RedisPilot local Redis tools and skill","skills":"./skills/","mcpServers":"./.mcp.json"}
+{"name":"redispilot","version":"1.2.0","description":"RedisPilot local Redis tools and skill","skills":"./skills/","mcpServers":"./.mcp.json"}

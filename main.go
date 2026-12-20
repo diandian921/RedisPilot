@@ -1,5 +1,5 @@
 package main
 
-import "redispilot/internal/app"
+import "github.com/diandian921/RedisPilot/internal/app"
 
 func main() { app.Main() }

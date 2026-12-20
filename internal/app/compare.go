@@ -1,3 +1,4 @@
+// gate:file compare
 package app
 
 import (
@@ -5,24 +6,28 @@ import (
 	"errors"
 	"time"
 
-	admission "redispilot/internal/mcp"
+	"github.com/diandian921/RedisPilot/internal/policy"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
 )
 
 type Inspect struct {
 	KeyInput
 	Also []KeyInput `json:"also,omitempty" jsonschema:"Up to 15 more explicit name and key pairs. Results follow input order."`
 }
-type Metadata struct {
-	Type   string `json:"type"`
-	TTL    *int64 `json:"ttl_ms,omitempty"`
-	Length *int64 `json:"length,omitempty"`
-}
 
 // No cross-DB snapshot is implied. Never return partial comparisons or
 // repeat names, keys or values in the result.
 func (p *pilot) compare(ctx context.Context, in Inspect) (Page, error) {
+	return p.inspectTool(ctx, inspectOptions{Inspect: in})
+}
+
+func (p *pilot) inspectTool(ctx context.Context, in inspectOptions) (Page, error) {
+	if e := in.Checks.Validate(); e != nil {
+		return Page{}, e
+	}
 	if len(in.Also) > 15 {
-		return Page{}, errBudget
+		return Page{}, errors.New("inspect accepts at most 16 targets")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -34,23 +39,30 @@ func (p *pilot) compare(ctx context.Context, in Inspect) (Page, error) {
 			return Page{}, errors.New("tool rate limit exceeded; wait one minute")
 		}
 	}
-	out, err := p.inspect(ctx, in.KeyInput)
-	if err != nil {
-		return Page{}, err
+	if len(in.Also) == 0 {
+		return p.inspectChecked(ctx, in.KeyInput, in.Checks)
 	}
-	for _, target := range in.Also {
-		m, e := p.inspect(ctx, target)
-		if e != nil {
+	targets := append([]KeyInput{in.KeyInput}, in.Also...)
+	action := policy.Inspect
+	if in.Checks.Encoding != "" {
+		action = policy.Read
+	}
+	for _, target := range targets {
+		if _, e := p.authorize(ctx, target.Name, target.Key, action); e != nil {
 			return Page{}, e
 		}
-		out.Also = append(out.Also, Metadata{m.Type, m.TTL, m.Length})
 	}
-	return out, nil
+	return compareOrdered(ctx, targets, func(ctx context.Context, k KeyInput) (Page, error) {
+		return p.inspectChecked(ctx, k, in.Checks)
+	})
 }
 
 type readOptions struct {
 	Read
-	Redact bool `json:"redact,omitempty"`
+	FieldPages  bool `json:"field_pages,omitempty"`
+	FieldsOnly  bool `json:"fields_only,omitempty"`
+	StreamCount int  `json:"stream_count,omitempty"`
+	Redact      bool `json:"redact,omitempty"`
 }
 type scanOptions struct {
 	Scan
@@ -58,24 +70,12 @@ type scanOptions struct {
 }
 
 func (p *pilot) readTool(ctx context.Context, in readOptions) (Page, error) {
-	out, err := p.read(ctx, in.Read)
-	return out.mask(in.Redact), err
+	out, err := p.readPage(ctx, in)
+	return out.Mask(in.Redact), err
 }
 func (p *pilot) scanTool(ctx context.Context, in scanOptions) (Page, error) {
 	out, err := p.scan(ctx, in.Scan)
-	return out.mask(in.Redact), err
-}
-
-// Redaction is a presentation option, never an authorization boundary.
-func (out Page) mask(enabled bool) Page {
-	if !enabled {
-		return out
-	}
-	count := len(out.Items) + len(out.Entries) + len(out.Keys)
-	if out.Value != nil {
-		count++
-	}
-	return Page{Type: out.Type, RedactedCount: &count, Truncated: out.Truncated, Cursor: out.Cursor}
+	return out.Mask(in.Redact), err
 }
 
 func maskedCatalog(rows []Connection) []map[string]any {

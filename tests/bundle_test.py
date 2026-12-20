@@ -26,3 +26,14 @@ with tempfile.TemporaryDirectory() as tmp:
         run(BIN,"-action",action,ok=False)
         assert custom.read_text()=="custom"
 print("PASS RC5 -> candidate -> RC5 -> candidate, six files, custom edits preserved")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    dest=root/".agents/skills"
+    old=unpack("1.0.2",root)
+    run(old)
+    for action,ver in [("update",VERSION),("rollback","1.0.0-rc.6..1.0.2"),("update",VERSION)]:
+        run(BIN,"-action",action)
+        assert "installed="+ver in run(BIN,"-action","check")
+    assert (dest/"redispilot/references/cache-debugging.md").read_bytes()==Path("skills/redispilot/references/cache-debugging.md").read_bytes()
+print("PASS 1.0.2 Skill upgrade and rollback")

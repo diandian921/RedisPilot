@@ -8,44 +8,12 @@ import subprocess as sp
 import sys
 import tempfile
 
+from gate_index import resolve
+
 ROOT = Path(__file__).resolve().parents[1]
+MODULE = (ROOT / "go.mod").read_text().split()[1] + "/"
 VERIFY = ROOT / ".verify"
-CORE = ("config.go", "core.go", "pools.go", "keychain_darwin.go", "permissions_unix.go",
-        "http.go", "server.go", "mutation.go", "skill.go")
-FUNCTIONS = {
-    "skill.go": ("registerSkill", "installSkill"),
-    "mutation.go": ("allows", "mode", "changeAccess", "checkCurrent", "mutate", "applyMutation"),
-    "core.go": ("rotate", "cleanup", "create", "activate", "remove"),
-    "pools.go": ("readSecret", "client"),
-    "server.go": ("issue", "consume"),
-    "store.go": ("insert", "revise", "drop"),
-    "http.go": ("restrict",),
-}
-CORE+=("compare.go",)
-CORE=tuple("internal/app/"+f for f in CORE)+("internal/policy/scope.go","internal/mcp/limit.go","internal/transport/guard.go","internal/credentials/expiry.go")
-FUNCTIONS={"internal/app/"+f:v for f,v in FUNCTIONS.items()}
-# A coverage hit alone says nothing about what the test asserted.
-POLICIES = {
-    "rc8": "TestCollections TestCompareAndRedact TestBatchAccess TestCollectionBoundaries TestBatchQuota",
-    "rc7": "TestFieldAndStrict TestSparseScan TestDoctor TestAuditOutcome",
-    "rc6": "TestReaderScope TestAdmission TestStateless20260728 TestBundleProtection",
-    "skill": "TestSkillDiscovery TestSkillInstall TestSkillCacheEvidence TestSkillInvalidInput",
-    "access": "TestGrantBoundaries TestPolicyBoundaries TestOnceAndPermanent TestMutationSerialization TestCLIProtectedFlow",
-    "approval": "TestApprovalCapacity TestChallengeBinding TestHTTPDistinctApprovals",
-    "dispatch": "TestFinalWriteCheck TestWatchedWriteConflict TestMutationWriterBusy TestUnknownOutcomeNotReplayed TestHTTPLostMutationResponse",
-    "ACL": "TestReadACL TestReadDenials TestRedisACL",
-    "scope": "TestPolicy TestReadLimits TestCLIInputs TestReadEncodingAndLimits TestPortableImport TestStdioRouting",
-    "credentials": "TestCredentials TestCredentialPolicy TestRotationFailures TestPoolFailures TestConcurrentPoolPublication TestShutdownDuringLookup TestRevisionDuringCredentialLookup",
-    "identity": "TestLocalHandshake TestLocalOwnership TestUnverifiedLocalEndpoint TestHTTPPolicyMatrix TestHTTPAccessAndSessions TestHTTPAccountsAndDB",
-    "registry": "TestStorageBoundaries TestRegistryFailures TestLegacyUpgrade TestConfigCommit TestPortableInputBoundaries",
-}
-CASES = {
-    "TestGrantBoundaries": "missing stale noManager noInteraction noForm differentID unknownAccess writeCeiling deleteCeiling decline",
-    "TestRotationFailures": "missing stale empty probe vault",
-    "TestReadDenials": "scan type pttl strlen hstrlen hget hscan",
-    "TestStorageBoundaries": "notDir public mode symlink corrupt future partial",
-    "TestConfigCommit": "before during created locked",
-}
+CORE, FUNCTIONS, SCENARIOS = resolve(ROOT)
 EXTERNAL = ("setup_smoke", "auto_smoke", "codex_matrix")
 
 
@@ -62,7 +30,7 @@ def read_profile(path, *, zero_profiles=(), suites=1):
     has_zero = set()
     for line in lines[1:]:
         position, count, hits = line.split()
-        require(re.fullmatch(r"redispilot/(?:\w+/)*[\w.]+\.go:\d+\.\d+,\d+\.\d+", position)
+        require(re.fullmatch(re.escape(MODULE) + r"(?:\w+/)*[\w.]+\.go:\d+\.\d+,\d+\.\d+", position)
                 and count.isdecimal() and hits.isdecimal(), f"{path}: invalid block {position}")
         n, old = blocks.get(position, (int(count), 0))
         require(n == int(count), f"{path}: conflicting statement count at {position}")
@@ -106,11 +74,12 @@ def threshold(label, covered, total, minimum):
 
 
 def required_tests(tagged):
-    needed = set(" ".join(POLICIES.values()).split())
-    for parent, cases in CASES.items():
-        needed.update(parent + "/" + case for case in cases.split())
-    if tagged:
-        needed.update(("TestTemporaryKeychain", "TestKeychainInputLimits"))
+    needed = set()
+    for name, spec in SCENARIOS.items():
+        if spec.get("tag") and not tagged:
+            continue
+        needed.add(name)
+        needed.update(name + "/" + case for case in spec.get("cases", []))
     return needed
 
 
@@ -131,6 +100,8 @@ def go_suite(out, name, tagged):
     for line in proc.stdout.splitlines():
         event = json.loads(line)
         test = event.get("Test")
+        if test:
+            test = event["Package"].removeprefix(MODULE) + "/" + test
         if proc.returncode and "Output" in event:
             print(event["Output"], end="", file=sys.stderr)
         if test and event["Action"] in ("pass", "skip"):
@@ -139,7 +110,7 @@ def go_suite(out, name, tagged):
     require(not skipped, "skipped tests: " + ", ".join(sorted(skipped)))
     verify_tests(passed, tagged)
     (out / (name + ".tests")).write_text("\n".join(sorted(passed)) + "\n")
-    print(name, sum("/" not in t for t in passed), "top-level tests passed", flush=True)
+    print(name, sum("/" not in t.split("/Test", 1)[-1] for t in passed), "top-level tests passed", flush=True)
     # Match the suite's build tags. Files with only types/constants have
     # no blocks. Full block parity is also checked against the instrumented binary.
     return test_profile(profile, tagged)
@@ -176,10 +147,17 @@ def instrumented(out):
         (lab / "bin").mkdir()
         sp.run(["go", "build", "-cover", "-coverpkg=./...", "-covermode=atomic", "-tags=keychaintest",
                 "-o", lab / "bin/redispilot", "."], cwd=ROOT, check=True)
+        # Both commands belong to the module. Exercise the installable entry
+        # in each independent profile so neither main is silently dropped.
+        installed = lab / "installed"
+        sp.run(["go", "build", "-cover", "-coverpkg=./...", "-covermode=atomic", "-tags=keychaintest",
+                "-o", installed, "./cmd/redispilot"], cwd=ROOT, check=True)
         for name in EXTERNAL:
             directory = lab / name
             directory.mkdir()
             env = dict(os.environ, GOCOVERDIR=str(directory))
+            sp.run([installed, "-dir", lab / "empty", "list"], env=env, check=True, timeout=15,
+                   stdout=sp.DEVNULL)
             script = VERIFY / (name + ".py")
             sp.run([sys.executable, "-B", script], cwd=lab, env=env, check=True, timeout=180)
             profile = out / (name + ".out")
@@ -189,7 +167,7 @@ def instrumented(out):
 
 
 def by_file(blocks, filename):
-    return {pos: v for pos, v in blocks.items() if pos.startswith("redispilot/" + filename + ":")}
+    return {pos: v for pos, v in blocks.items() if pos.startswith(MODULE + filename + ":")}
 
 
 def function_scores(report, blocks):
@@ -197,7 +175,7 @@ def function_scores(report, blocks):
     # declarations, including closures, without parsing rounded percentages.
     starts = {}
     for line in report.splitlines():
-        m = re.match(r"redispilot/([\w/]+\.go):(\d+):\s+(\w+)\s+", line)
+        m = re.match(re.escape(MODULE) + r"([\w/]+\.go):(\d+):\s+(\w+)\s+", line)
         if m:
             starts.setdefault(m[1], []).append((int(m[2]), m[3]))
     for filename, required in FUNCTIONS.items():
@@ -224,7 +202,7 @@ def gates(out, default, keyed, combined):
     sp.run(["go", "tool", "cover", "-html=" + str(path), "-o", out / "coverage.html"], cwd=ROOT, check=True)
     rows = [("default", *score(default), 85), ("keychaintest", *score(keyed), 85),
             ("merged", *score(combined), 90)]
-    files = {pos.split("/",1)[1].split(":")[0] for pos in combined}
+    files = {pos.removeprefix(MODULE).split(":")[0] for pos in combined}
     require(set(CORE) <= files, "missing mandatory source file")
     for filename in sorted(files):
         rows.append((filename, *score(by_file(combined, filename)), 95 if filename in CORE else 0))

@@ -1,3 +1,4 @@
+// gate:file config
 package app
 
 import (
@@ -5,8 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	wire "redispilot/internal/redis"
-	"redispilot/internal/registry"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,19 +14,23 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
+
+	"github.com/diandian921/RedisPilot/internal/registry"
+	"github.com/diandian921/RedisPilot/internal/wire"
 )
 
 var (
 	aliasPattern = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")
 	envPattern   = regexp.MustCompile("^REDISPILOT_SECRET_[a-zA-Z0-9_]+$")
 	errInvalid   = errors.New("invalid connection or credential source")
-	errScope     = errors.New("key or prefix outside connection scope")
+	errPrefix    = errors.New("key or prefix outside connection scope")
+	errCapacity  = errors.New("connection limit reached (32 including pending approvals)")
 	errConflict  = errors.New("connection already exists or revision changed; list again")
 	errMissing   = errors.New("unknown connection")
 	errSecret    = errors.New("credential unavailable")
 	errTimeout   = errors.New("operation timed out")
 	errAuth      = errors.New("authentication failed")
-	errRedis     = errors.New("Redis request failed")
+	errRedis     = errors.New("request to Redis failed")
 	errBudget    = wire.ErrBudget
 )
 
@@ -48,15 +51,15 @@ func (s record) validate() error {
 		return errInvalid
 	}
 	switch s.Auth {
-	case "none":
+	case registry.NoAuth:
 		if s.Username != "" || s.ref != "" {
 			return errInvalid
 		}
-	case "env":
+	case registry.Environment:
 		if !envPattern.MatchString(s.ref) {
 			return errInvalid
 		}
-	case "keychain":
+	case registry.Keychain:
 		if s.ref == "" {
 			return errInvalid
 		}
@@ -74,7 +77,7 @@ func (s record) validate() error {
 	if err != nil || pe != nil || p < 1 || p > 65535 || host == "" || strings.ContainsAny(host, "/@ \t") {
 		return errInvalid
 	}
-	if s.Auth != "none" && !s.TLS && !net.ParseIP(host).IsLoopback() {
+	if s.Auth != registry.NoAuth && !s.TLS && !net.ParseIP(host).IsLoopback() {
 		return errors.New("remote authentication requires TLS")
 	}
 	return nil

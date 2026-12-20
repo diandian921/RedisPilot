@@ -1,5 +1,6 @@
 //go:build darwin && cgo
 
+// gate:file keychain-darwin
 package app
 
 /*

@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#installation">Installation</a> · <a href="#quickstart">Quickstart</a> · <a href="docs/guide.md">User guide (中文)</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.0.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
+  <a href="CANDIDATE.md"><code>v1.2.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
 </p>
 
 # RedisPilot
@@ -30,6 +30,8 @@ go build -o bin/redispilot .
 ```
 
 For a separate local installation, run `sh scripts/install.sh` from the source or extracted archive. It installs under ~/.local/bin and refuses to overwrite an existing executable. Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
+
+For a Go installation from a checkout containing this module, run `go install ./cmd/redispilot`. Once a matching tag is available, use `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.0`. Go writes the lowercase executable to GOBIN or the default Go bin directory. For packaged builds, choose macOS (darwin), Linux or Windows and match amd64 or arm64 to your machine. Verify the SHA-256 manifest before extraction.
 
 ## Quickstart
 
@@ -104,6 +106,15 @@ Four tools are available by default. Pass a connection name to each key lookup.
 | `read` | Read String, Hash, List, Set, ZSet or Stream pages | May return sensitive content |
 | `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
 
+### Check a cache entry across environments
+
+```sh
+bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile \
+  -expect-type string -min-ttl-ms 5000 -max-ttl-ms 60000
+```
+
+Read `findings` in request order. A persistent key, a missing key and a TTL below the minimum are distinct outcomes. These checks use metadata alone. Only add `-encoding json` or `-encoding utf8` when authorized to inspect the content. This requires read access on every target. The server checks complete Strings up to 2048 bytes without returning the bytes. Larger Strings report `too_large`.
+
 ## Agent Skill
 
 The [RedisPilot Skill](skills/redispilot/SKILL.md) loads guidance on target selection, cache debugging, credentials, performance checks and change approvals as needed. The MCP server publishes the Skill by default. For a client that only loads local Skills, set `skills_root` to its skills directory before running this command.
@@ -131,7 +142,7 @@ When using a local copy, include `-no-skill` in the `setup` command above to avo
 
 [Quick start and removal](QUICKSTART.md#english-quick-start) · [User guide (中文)](docs/guide.md) · [Tests and packaging (中文)](docs/verification.md) · [Compatibility (中文)](CANDIDATE.md) · [Security reports](SECURITY.md)
 
-**Available in 1.0** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
+**Available in 1.1** — Multi-instance queries, shared connections, per-connection grants and on-demand Skill guides. Tested on Intel macOS and in Linux containers. Windows has only been cross-compiled and statically checked.
 
 [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
@@ -142,7 +153,7 @@ bin/redispilot inspect -name blue -key demo:profile -also green=demo:profile
 bin/redispilot doctor -name blue
 ~~~
 
-Use the above with your own registered aliases. Add -strict to read or scan to fail on an incomplete final page. Add -redact to list, read or scan before sharing diagnostic output. Redaction still requires normal access and does not protect command history.
+Use the above with your own registered aliases. Use `-strict` with `read` or `scan` to fail if any page reports `skipped` or the last page is truncated. Use `-fields-only` to list Hash names and `-stream-count 8` to read up to eight Stream records per page. Add -redact to list, read or scan before sharing diagnostic output. Redaction still requires normal access and does not protect command history.
 
 ## Development and contributions
 
@@ -158,3 +169,15 @@ Share sanitized reproduction steps in [Issues](https://github.com/diandian921/Re
 ## License
 
 No project license has been selected.
+
+## 1.2.0
+
+Use `read -field payload -field-pages -pages 70 -strict` with a name and key to page a Hash field (MCP `field_pages`). This opt-in mode requires HSTRLEN and HMGET, snapshots up to 128 KiB in the session and returns at most 2048 value bytes per page. Decode each Base64 chunk before joining. SCAN, SSCAN and HSCAN stream at most 1 MiB per reply, retaining at most 64 KiB for decoding. List windows also consume up to 1 MiB to skip oversized elements. Check `skipped` on every page.
+
+## 1.2.0
+
+Replace the private clients file atomically. Changed HTTP identities reconnect, unchanged identities keep their sessions. Invalid files fail closed. `-audit` writes JSON Lines including authorized connection aliases. Keep logs private. External actions are pinned by commit.
+
+## 1.2.0
+
+Multi-target `inspect` preflights every target and runs at most four checks concurrently per request. Results keep input order. Errors return no partial batch. The five-second request deadline still applies. Registry transactions now own revision and overlapping-prefix checks through mutation dispatch.

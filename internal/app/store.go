@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
+
+	"github.com/diandian921/RedisPilot/internal/registry"
 )
 
 // Only the local CLI may stage an approved target. Activation atomically consumes
@@ -128,6 +130,7 @@ func changed(result sql.Result, err error) error {
 	return nil
 }
 
+// gate:function insert
 func (s *store) insert(ctx context.Context, r record, approved bool) error {
 	if r.Access != defaultAccess && r.Access != locked || r.ID == "" {
 		return errInvalid
@@ -135,10 +138,31 @@ func (s *store) insert(ctx context.Context, r record, approved bool) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return changed(s.ExecContext(ctx, "INSERT OR IGNORE INTO connections ("+columns+",approved) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM connections)<32",
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Diagnose a rejected insert under the same writer lock as the quota check.
+	err = changed(tx.ExecContext(ctx, "INSERT OR IGNORE INTO connections ("+columns+",approved) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM connections)<32",
 		r.Name, r.Address, r.DB, r.Prefix, r.TLS, r.Username, r.Description, r.Auth, r.Revision, r.ref, r.ID, r.Access, approved))
+	if errors.Is(err, errConflict) {
+		var full bool
+		err = tx.QueryRowContext(ctx, "SELECT count(*)>=32 AND NOT EXISTS(SELECT 1 FROM connections WHERE name=?) FROM connections", r.Name).Scan(&full)
+		if err == nil {
+			if full {
+				return errCapacity
+			}
+			return errConflict
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
+// gate:function revise
 func (s *store) revise(ctx context.Context, r record, prev string, approved bool) error {
 	if err := r.validate(); err != nil {
 		return err
@@ -146,6 +170,8 @@ func (s *store) revise(ctx context.Context, r record, prev string, approved bool
 	return changed(s.ExecContext(ctx, `UPDATE connections SET revision=?,description=?,ref=?,approved=0
  WHERE name=? AND revision=? AND approved=?`, r.Revision, r.Description, r.ref, r.Name, prev, approved))
 }
+
+// gate:function drop
 func (s *store) drop(ctx context.Context, id Identity) error {
 	return changed(s.ExecContext(ctx, "DELETE FROM connections WHERE name=? AND revision=?", id.Name, id.Revision))
 }
@@ -157,7 +183,7 @@ func newRecord(c Connection, env string) record {
 		c.Access = defaultAccess
 	}
 	r := record{Connection: c, ref: env}
-	if c.Auth == "keychain" && env == "" {
+	if c.Auth == registry.Keychain && env == "" {
 		r.ref = uuid.NewString()
 	}
 	return r
@@ -201,4 +227,52 @@ func migrateAccess(db *sql.DB) error {
  PRAGMA user_version=1;
  COMMIT;`)
 	return err
+}
+
+func (s *store) changeAccess(ctx context.Context, r record, access string) (Connection, error) {
+	prev := r.Revision
+	var err error
+	r.Revision = uuid.NewString()
+	r.Access = access
+	if err = changed(s.ExecContext(ctx, "UPDATE connections SET revision=?,access=? WHERE name=? AND revision=? AND approved=0", r.Revision, r.Access, r.Name, prev)); err != nil {
+		return Connection{}, err
+	}
+	return r.Connection, nil
+}
+
+// Keep the revision and all overlapping read-only aliases stable until
+// dispatch returns. Roll back the read-only transaction even on errors.
+// gate:function with-current
+func (s *store) withCurrent(ctx context.Context, r record, key string, dispatch func() (MutationResult, error)) (MutationResult, error) {
+	conn, err := s.Conn(ctx)
+	if err != nil {
+		return MutationResult{}, err
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return MutationResult{}, err
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	if err = checkCurrent(ctx, conn, r, key); err != nil {
+		return MutationResult{}, err
+	}
+	return dispatch()
+}
+
+// gate:function check-current
+func checkCurrent(ctx context.Context, c *sql.Conn, r record, key string) error {
+	// An explicit read-only prefix on the same database also covers aliases.
+	var current, blocked int
+	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM connections WHERE connection_id=? AND revision=? AND approved=0),
+ EXISTS(SELECT 1 FROM connections WHERE approved=0 AND address=? AND db=? AND access='read-only' AND instr(?,prefix)=1)`, r.ID, r.Revision, r.Address, r.DB, key).Scan(&current, &blocked)
+	if err != nil {
+		return err
+	}
+	if current != 1 {
+		return errConflict
+	}
+	if blocked != 0 {
+		return errDenied
+	}
+	return nil
 }

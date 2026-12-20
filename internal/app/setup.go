@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/diandian921/RedisPilot/internal/registry"
 )
 
 var errConfig = errors.New("invalid or conflicting client configuration; original file preserved")
@@ -359,7 +361,7 @@ type transfer struct {
 func exportConnections(items []Connection) transfer {
 	out := transfer{Schema: "redispilot/v1", Targets: []portable{}}
 	for _, c := range items {
-		out.Targets = append(out.Targets, portable{c.Name, c.DB, c.TLS, c.Auth != "none", c.Username != ""})
+		out.Targets = append(out.Targets, portable{c.Name, c.DB, c.TLS, c.Auth != registry.NoAuth, c.Username != ""})
 	}
 	return out
 }

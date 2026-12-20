@@ -24,6 +24,7 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
+// gate:test local-handshake
 func TestLocalHandshake(t *testing.T) {
 	dir := socketDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -85,6 +86,7 @@ func TestLocalHandshake(t *testing.T) {
 	}
 }
 
+// gate:test local-ownership
 func TestLocalOwnership(t *testing.T) {
 	ctx := t.Context()
 	dir := socketDir(t)
@@ -146,6 +148,7 @@ func TestLocalOwnership(t *testing.T) {
 	}
 }
 
+// gate:test unverified-local-endpoint
 func TestUnverifiedLocalEndpoint(t *testing.T) {
 	ctx := t.Context()
 	dir := socketDir(t)

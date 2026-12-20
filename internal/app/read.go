@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	admission "redispilot/internal/mcp"
 	"strings"
 	"sync"
 	"time"
@@ -12,10 +11,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
+	"github.com/diandian921/RedisPilot/internal/policy"
+	"github.com/diandian921/RedisPilot/internal/result"
+	"github.com/diandian921/RedisPilot/internal/wire"
 )
 
 const (
-	chunk     = 2048
+	chunk     = wire.PageBytes
 	pageItems = 16
 )
 
@@ -33,55 +37,47 @@ type Read struct {
 	Field  string `json:"field,omitempty" jsonschema:"Select one nonempty Hash field, omit for paged reads"`
 	Cursor string `json:"cursor,omitempty"`
 }
-type Entry struct {
-	Field  string `json:"field"`
-	Value  string `json:"value"`
-	Base64 bool   `json:"base64,omitempty"`
-}
-type Page struct {
-	Also          []Metadata `json:"also,omitempty"`
-	Items         []Item     `json:"items,omitempty"`
-	StreamID      string     `json:"stream_id,omitempty"`
-	RedactedCount *int       `json:"redacted_count,omitempty"`
-	Type          string     `json:"type,omitempty"`
-	Length        *int64     `json:"length,omitempty"`
-	TTL           *int64     `json:"ttl_ms,omitempty"`
-	Keys          []string   `json:"keys,omitempty"`
-	Value         *string    `json:"value,omitempty"`
-	Base64        bool       `json:"base64,omitempty"`
-	Entries       []Entry    `json:"entries,omitempty"`
-	Truncated     bool       `json:"truncated"`
-	Cursor        string     `json:"cursor,omitempty"`
-}
+type Page = result.Page
+type Entry = result.Entry
+type Item = result.Item
+type StreamRecord = result.StreamRecord
+type Metadata = result.Metadata
 
-type scope struct{ revision, kind, key, field string }
+type cursorBinding struct {
+	revision, kind, key, field string
+	fieldsOnly, fieldPages     bool
+	streamCount                int
+}
 type position struct {
-	scope
-	next    uint64
-	pending []string
-	until   time.Time
+	cursorBinding
+	next     uint64
+	pending  []string
+	skipTail bool
+	until    time.Time
 }
 type pageCache struct {
 	sync.Mutex
 	items map[string]position
 }
 
+var errFieldName = errors.New("hash field name exceeds 512 bytes")
+var errFieldValue = errors.New("selected Hash field exceeds 2048 bytes; use field_pages=true (CLI: -field-pages) with the same field, up to 128 KiB")
 var errCursor = errors.New("invalid or expired cursor for this query")
 
-func (pc *pageCache) start(token string, s scope) (position, error) {
+func (pc *pageCache) start(token string, s cursorBinding) (position, error) {
 	if token == "" {
-		return position{scope: s}, nil
+		return position{cursorBinding: s}, nil
 	}
 	pc.Lock()
 	defer pc.Unlock()
 	pos, ok := pc.items[token]
-	if !ok || pos.scope != s || time.Now().After(pos.until) {
+	if !ok || pos.cursorBinding != s || time.Now().After(pos.until) {
 		return position{}, errCursor
 	}
 	return pos, nil
 }
 func (pc *pageCache) finish(page Page, pos position) Page {
-	if pos.next == 0 && len(pos.pending) == 0 {
+	if pos.next == 0 && len(pos.pending) == 0 && !pos.skipTail {
 		return page
 	}
 	pc.Lock()
@@ -112,10 +108,10 @@ func (pc *pageCache) finish(page Page, pos position) Page {
 
 func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 	if !literal(in.Prefix) {
-		return Page{}, errScope
+		return Page{}, errPrefix
 	}
-	return p.query(ctx, in.Name, in.Prefix, "scan", func(ctx context.Context, c *redis.Client, r record) (Page, error) {
-		pos, err := p.pages.start(in.Cursor, scope{r.Revision, "scan", in.Prefix, ""})
+	return p.query(ctx, in.Name, in.Prefix, policy.Scan, func(ctx context.Context, c *redis.Client, r record) (Page, error) {
+		pos, err := p.pages.start(in.Cursor, cursorBinding{revision: r.Revision, kind: "scan", key: in.Prefix})
 		if err != nil {
 			return Page{}, err
 		}
@@ -131,12 +127,17 @@ func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 				return Page{}, classify(err)
 			}
 		}
-		var out Page
+		var out result.KeyList
 		budget := chunk
-		for len(pos.pending) > 0 && len(out.Keys) < pageItems {
+		for len(pos.pending) > 0 && len(out.Keys)+out.Skipped < pageItems {
 			k := pos.pending[0]
-			if !strings.HasPrefix(k, in.Prefix) || !utf8.ValidString(k) || len(k) > 512 {
-				return Page{}, errBudget
+			if !strings.HasPrefix(k, in.Prefix) {
+				return Page{}, errPrefix
+			}
+			if !validName(k) {
+				out.Skipped++
+				pos.pending = pos.pending[1:]
+				continue
 			}
 			if len(k) > budget {
 				break
@@ -145,7 +146,7 @@ func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 			budget -= len(k)
 			pos.pending = pos.pending[1:]
 		}
-		return p.pages.finish(out, pos), nil
+		return p.pages.finish(out.Page(), pos), nil
 	})
 }
 
@@ -165,76 +166,61 @@ func verifyEmpty(ctx context.Context, c *redis.Client, key string, out Page) (Pa
 	return out, nil
 }
 
-func (p *pilot) inspect(ctx context.Context, in KeyInput) (Page, error) {
-	return p.query(ctx, in.Name, in.Key, "inspect", func(ctx context.Context, c *redis.Client, r record) (Page, error) {
-		kind, err := c.Type(ctx, in.Key).Result()
-		if err != nil {
-			return Page{}, classify(err)
-		}
-		out := Page{Type: kind}
-		if kind == "none" {
-			return out, nil
-		}
-		ttl, err := c.PTTL(ctx, in.Key).Result()
-		if err != nil {
-			return Page{}, classify(err)
-		}
-		ms := ttl.Milliseconds()
-		if ttl == -2 {
-			return Page{Type: "none"}, nil
-		}
-		if ttl == -1 {
-			ms = -1
-		}
-		out.TTL = &ms
-		var n int64
-		switch kind {
-		case "string":
-			n, err = c.StrLen(ctx, in.Key).Result()
-		case "hash":
-			n, err = c.HLen(ctx, in.Key).Result()
-		case "list":
-			n, err = c.LLen(ctx, in.Key).Result()
-		case "set":
-			n, err = c.SCard(ctx, in.Key).Result()
-		case "zset":
-			n, err = c.ZCard(ctx, in.Key).Result()
-		case "stream":
-			n, err = c.XLen(ctx, in.Key).Result()
-		default:
-			return out, nil
-		}
-		if err != nil {
-			if kind != "hash" && kind != "string" && classify(err) == errACL {
-				return out, nil
-			}
-			return Page{}, classify(err)
-		}
-		out.Length = &n
-		if n == 0 {
-			return verifyEmpty(ctx, c, in.Key, out)
-		}
-		return out, nil
-	})
-}
 func encodeValue(s string) (string, bool) {
 	if utf8.ValidString(s) {
 		return s, false
 	}
 	return base64.StdEncoding.EncodeToString([]byte(s)), true
 }
-func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
-	if len(in.Field) > 512 {
-		return Page{}, errBudget
+func validName(s string) bool { return len(s) <= 512 && utf8.ValidString(s) }
+
+// GETRANGE includes one byte of lookahead. Leave a partial rune for the
+// next page and always advance by the exact number of bytes delivered.
+func textChunk(v string) string {
+	if !utf8.RuneStart(v[chunk]) {
+		for i := chunk - 1; i > chunk-utf8.UTFMax; i-- {
+			if utf8.RuneStart(v[i]) {
+				if !utf8.FullRuneInString(v[i:chunk]) {
+					return v[:i]
+				}
+				break
+			}
+		}
 	}
-	return p.query(ctx, in.Name, in.Key, "read", func(ctx context.Context, c *redis.Client, r record) (Page, error) {
+	return v[:chunk]
+}
+
+func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
+	return p.readPage(ctx, readOptions{Read: in})
+}
+
+func (p *pilot) readPage(ctx context.Context, in readOptions) (Page, error) {
+	if in.FieldPages && in.Field == "" {
+		return Page{}, errors.New("field_pages requires a selected Hash field")
+	}
+	if in.FieldsOnly && in.Field != "" {
+		return Page{}, errors.New("fields_only cannot select a field")
+	}
+	if in.StreamCount < 0 || in.StreamCount > pageItems {
+		return Page{}, errInvalid
+	}
+	if len(in.Field) > 512 {
+		return Page{}, errFieldName
+	}
+	return p.query(ctx, in.Name, in.Key, policy.Read, func(ctx context.Context, c *redis.Client, r record) (Page, error) {
 		kind, err := c.Type(ctx, in.Key).Result()
 		if err != nil {
 			return Page{}, classify(err)
 		}
-		pos, err := p.pages.start(in.Cursor, scope{r.Revision, kind, in.Key, in.Field})
+		pos, err := p.pages.start(in.Cursor, cursorBinding{revision: r.Revision, kind: kind, key: in.Key, field: in.Field, fieldPages: in.FieldPages, fieldsOnly: in.FieldsOnly, streamCount: in.StreamCount})
 		if err != nil {
 			return Page{}, err
+		}
+		if in.FieldsOnly && kind != "hash" {
+			return Page{}, errFieldType
+		}
+		if in.StreamCount > 0 && kind != "stream" {
+			return Page{}, errors.New("stream_count requires a Stream")
 		}
 		switch kind {
 		case "none":
@@ -249,17 +235,20 @@ func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
 				return Page{}, classify(err)
 			}
 			if v == "" {
-				return verifyEmpty(ctx, c, in.Key, Page{Type: kind, Value: &v})
+				return verifyEmpty(ctx, c, in.Key, result.String(v, false))
 			}
 			pos.next = 0
 			if len(v) > chunk {
-				v = v[:chunk]
-				pos.next = uint64(offset + chunk)
+				v = textChunk(v)
+				pos.next = uint64(offset + int64(len(v)))
 			}
 			text, binary := encodeValue(v)
-			return p.pages.finish(Page{Type: kind, Value: &text, Base64: binary}, pos), nil
+			return p.pages.finish(result.String(text, binary), pos), nil
 		case "hash":
-			return p.readHash(ctx, c, in, pos)
+			if in.FieldPages {
+				return p.fieldPage(ctx, c, in.Read, pos)
+			}
+			return p.readHash(ctx, c, in.Read, pos)
 		case "list", "set", "zset", "stream":
 			if in.Field != "" {
 				return Page{}, errFieldType
@@ -271,18 +260,21 @@ func (p *pilot) read(ctx context.Context, in Read) (Page, error) {
 	})
 }
 func (p *pilot) readHash(ctx context.Context, c *redis.Client, in Read, pos position) (Page, error) {
-	out := Page{Type: "hash"}
+	var out result.Hash
 	if in.Field != "" {
 		n, err := c.HStrLen(ctx, in.Key, in.Field).Result()
 		if err != nil {
 			return Page{}, classify(err)
 		}
+		if n > wire.MaxField {
+			return Page{}, errPagingLimit
+		}
 		if n > chunk {
-			return Page{}, errors.New("Hash field exceeds 2048 bytes")
+			return Page{}, errFieldValue
 		}
 		v, err := c.HGet(ctx, in.Key, in.Field).Result()
 		if errors.Is(err, redis.Nil) {
-			return verifyEmpty(ctx, c, in.Key, out)
+			return verifyEmpty(ctx, c, in.Key, out.Page())
 		}
 		if err != nil {
 			return Page{}, classify(err)
@@ -290,27 +282,70 @@ func (p *pilot) readHash(ctx context.Context, c *redis.Client, in Read, pos posi
 		pos.pending = []string{in.Field, v}
 	} else if len(pos.pending) == 0 {
 		var err error
-		pos.pending, pos.next, err = c.HScan(ctx, in.Key, pos.next, "", pageItems).Result()
+		pos.pending, pos.next, err = hashBatch(ctx, c, in.Key, pos.next, pos.fieldsOnly)
 		if err != nil {
 			return Page{}, classify(err)
 		}
 	}
 	if len(pos.pending) == 0 && pos.next == 0 {
-		return verifyEmpty(ctx, c, in.Key, out)
+		return verifyEmpty(ctx, c, in.Key, out.Page())
 	}
 	budget := chunk
-	for len(pos.pending) >= 2 && len(out.Entries) < pageItems {
-		k, v := pos.pending[0], pos.pending[1]
-		if !utf8.ValidString(k) || len(k) > 512 || len(v) > chunk {
-			return Page{}, errBudget
+	stride := 2
+	if pos.fieldsOnly {
+		stride = 1
+	}
+	if len(pos.pending)%stride != 0 {
+		return Page{}, errRedis
+	}
+	for len(pos.pending) > 0 && len(out.Entries)+len(out.Fields)+out.Skipped < pageItems {
+		k := pos.pending[0]
+		var v string
+		if !pos.fieldsOnly {
+			v = pos.pending[1]
 		}
-		if len(out.Entries) > 0 && len(k)+len(v) > budget {
+		if !validName(k) || len(v) > chunk {
+			if in.Field != "" {
+				return Page{}, errFieldValue
+			}
+			out.Skipped++
+			pos.pending = pos.pending[stride:]
+			continue
+		}
+		if len(out.Entries)+len(out.Fields) > 0 && len(k)+len(v) > budget {
 			break
 		}
-		value, binary := encodeValue(v)
-		out.Entries = append(out.Entries, Entry{k, value, binary})
+		if pos.fieldsOnly {
+			out.Fields = append(out.Fields, k)
+		} else {
+			value, binary := encodeValue(v)
+			out.Entries = append(out.Entries, Entry{Field: k, Value: value, Base64: binary})
+		}
 		budget -= len(k) + len(v)
-		pos.pending = pos.pending[2:]
+		pos.pending = pos.pending[stride:]
 	}
-	return p.pages.finish(out, pos), nil
+	return p.pages.finish(out.Page(), pos), nil
+}
+
+// Prefer NOVALUES. Older servers reject that option with a syntax error.
+// Never retry an ACL failure or retain values in a names-only cursor.
+func hashBatch(ctx context.Context, c *redis.Client, key string, cursor uint64, names bool) ([]string, uint64, error) {
+	if names {
+		fields, next, err := c.HScanNoValues(ctx, key, cursor, "", pageItems).Result()
+		if err == nil || err.Error() != "ERR syntax error" {
+			return fields, next, err
+		}
+	}
+	pairs, next, err := c.HScan(ctx, key, cursor, "", pageItems).Result()
+	if !names || err != nil {
+		return pairs, next, err
+	}
+	if len(pairs)%2 != 0 {
+		return nil, 0, errRedis
+	}
+	fields := make([]string, 0, len(pairs)/2)
+	for i := 0; i < len(pairs); i += 2 {
+		fields = append(fields, pairs[i])
+	}
+	return fields, next, nil
 }

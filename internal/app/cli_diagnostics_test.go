@@ -6,14 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/redis/go-redis/v9"
 	"os"
 	"path/filepath"
-	admission "redispilot/internal/mcp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/diandian921/RedisPilot/internal/admission"
 )
 
 func releaseLab(t *testing.T) (string, *redis.Client) {
@@ -24,6 +26,7 @@ func releaseLab(t *testing.T) (string, *redis.Client) {
 	return dir, c
 }
 
+// gate:test field-and-strict
 func TestFieldAndStrict(t *testing.T) {
 	ctx := t.Context()
 	dir, c := releaseLab(t)
@@ -57,6 +60,7 @@ func TestFieldAndStrict(t *testing.T) {
 	check(t, cli("read", "-name", "lab", "-key", "d:b", "-strict", "-pages", "3"))
 }
 
+// gate:test sparse-scan
 func TestSparseScan(t *testing.T) {
 	p, c, r, _ := lab(t)
 	ctx := t.Context()
@@ -97,6 +101,7 @@ func TestSparseScan(t *testing.T) {
 	}
 }
 
+// gate:test doctor
 func TestDoctor(t *testing.T) {
 	dir, c := releaseLab(t)
 	cli := func(args ...string) error { return run(t.Context(), append([]string{"-dir", dir, "doctor"}, args...)) }
@@ -121,6 +126,7 @@ func TestDoctor(t *testing.T) {
 	}
 }
 
+// gate:test audit-outcome
 func TestAuditOutcome(t *testing.T) {
 	var l admission.Limiter
 	var log bytes.Buffer
@@ -129,15 +135,22 @@ func TestAuditOutcome(t *testing.T) {
 		outcome string
 	}{{nil, "success"}, {errUnknown, "unknown"}, {errTimeout, "timeout"}, {errACL, "denied"}, {errRedis, "error"}} {
 		log.Reset()
-		h := l.Gate("client", &log)(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+		h := l.Gate("client", &log, admission.Tools{"read": {}})(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
 			recordOutcome(ctx, tc.err)
+			admission.Target(ctx, "lab")
+			admission.Target(ctx, "lab")
 			if !admission.More(ctx, "lab", "scan") {
 				t.Fatal("quota")
 			}
 			return &mcp.CallToolResult{IsError: tc.err != nil}, nil
 		})
 		_, _ = h(t.Context(), "tools/call", &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "read", Arguments: json.RawMessage(`{"name":"lab","key":"private"}`)}})
-		if !strings.Contains(log.String(), "outcome="+tc.outcome+" duration_ms=") || strings.Contains(log.String(), "private") {
+		var event struct {
+			Outcome, Client, Tool string
+			Targets               []string
+			Duration              *int64 `json:"duration_ms"`
+		}
+		if json.Unmarshal(log.Bytes(), &event) != nil || event.Client != "client" || event.Tool != "read" || event.Outcome != tc.outcome || event.Duration == nil || strings.Join(event.Targets, ",") != "lab" || strings.Contains(log.String(), "private") {
 			t.Fatal(log.String())
 		}
 	}

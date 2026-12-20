@@ -2,7 +2,7 @@
 from release_version import VERSION
 import contextlib, json, os, re, subprocess as sp, tempfile
 from pathlib import Path
-archive=next(Path('dist').resolve().glob(f'redispilot-{VERSION}-darwin-*.tar.gz'))
+archive=Path('dist').resolve()/f'redispilot-{VERSION}-darwin-amd64.tar.gz'
 for i,client in enumerate(('codex','claude')):
     with tempfile.TemporaryDirectory(dir='/tmp',prefix='q-') as tmp:
         home=Path(tmp)

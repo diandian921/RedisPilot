@@ -1,3 +1,4 @@
+// gate:file guard
 package transport
 
 import (

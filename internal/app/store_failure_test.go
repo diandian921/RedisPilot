@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// gate:test storage-boundaries
 func TestStorageBoundaries(t *testing.T) {
 	for _, kind := range []string{"notDir", "public", "mode", "symlink", "corrupt", "future", "partial"} {
 		t.Run(kind, func(t *testing.T) {
@@ -74,6 +75,7 @@ func TestStorageBoundaries(t *testing.T) {
 	}
 }
 
+// gate:test registry-failures
 func TestRegistryFailures(t *testing.T) {
 	ctx := t.Context()
 	s, err := openStore(filepath.Join(t.TempDir(), "state"))

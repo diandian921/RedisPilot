@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// gate:test legacy-upgrade
 func TestLegacyUpgrade(t *testing.T) {
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "store")

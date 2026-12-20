@@ -11,11 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"redispilot/skills"
+	"github.com/diandian921/RedisPilot/internal/compat"
+	"github.com/diandian921/RedisPilot/skills"
 )
-
-const Legacy = "1.0.0-rc.5"
-const legacyDigest = "6b7a6ac5201869092465dd4a841333aa6c386e5d65074c907e35ca5f46da98e4"
 
 func Paths() []string {
 	paths, _ := fs.Glob(skills.Files, "redispilot/references/*.md")
@@ -44,7 +42,8 @@ func Identify(dir, version string) string {
 	}
 	paths := Paths()
 	count := 0
-	legacy := false
+	digest := sha256.New()
+	matches := true
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == dir {
 			return err
@@ -66,20 +65,20 @@ func Identify(dir, version string) string {
 		if err != nil {
 			return err
 		}
-		if name == "SKILL.md" && fmt.Sprintf("%x", sha256.Sum256(data)) == legacyDigest {
-			legacy = true
-		} else if string(data) != Body(name) {
-			return fs.ErrInvalid
-		}
+		fmt.Fprintf(digest, "%s:%d:", name, len(data))
+		digest.Write(data)
+		matches = matches && string(data) == Body(name)
 		count++
 		return nil
 	})
 	if err == nil {
-		if legacy && count == 1 {
-			return Legacy
-		}
-		if !legacy && count == len(paths)+1 {
+		if matches && count == len(paths)+1 {
 			return version
+		}
+		if count == 1 || count == len(paths)+1 {
+			if known := compat.PreviousSkill(fmt.Sprintf("%x", digest.Sum(nil))); known != "" {
+				return known
+			}
 		}
 	}
 	return "custom"
@@ -96,7 +95,7 @@ func Manage(root, action, version string, swap Exchange) error {
 		return err
 	}
 	dir := filepath.Join(root, "redispilot")
-	backup := filepath.Join(filepath.Dir(root), "."+filepath.Base(root)+"-redispilot-backup")
+	backup := filepath.Join(filepath.Dir(root), "."+filepath.Base(root)+"-redispilot-backup-"+version)
 	current := Identify(dir, version)
 	if action == "check" {
 		fmt.Printf("installed=%s available=%s backup=%s\n", current, version, Identify(backup, version))
@@ -106,15 +105,17 @@ func Manage(root, action, version string, swap Exchange) error {
 		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 			return errors.New("atomic directory exchange requires macOS or Linux")
 		}
-		if action == "rollback" || Identify(backup, version) != "absent" {
-			from, to := version, Legacy
-			if action == "update" {
-				from, to = to, from
-			}
-			if current == to {
-				return nil
-			}
-			if current != from || Identify(backup, version) != to {
+		saved := Identify(backup, version)
+		if action == "rollback" || saved != "absent" {
+			if current == version && compat.IsPrevious(saved) {
+				if action == "update" {
+					return nil
+				}
+			} else if compat.IsPrevious(current) && saved == version {
+				if action == "rollback" {
+					return nil
+				}
+			} else {
 				return errors.New("unexpected skill or backup")
 			}
 			_, err = swap(backup, dir)
@@ -126,7 +127,7 @@ func Manage(root, action, version string, swap Exchange) error {
 	if current == version {
 		return nil
 	}
-	if current != "absent" && (current != Legacy || action != "update") {
+	if current != "absent" && (!compat.IsPrevious(current) || action != "update") {
 		return errors.New("unknown or customized skill; refusing to overwrite")
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
