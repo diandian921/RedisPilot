@@ -1,5 +1,10 @@
 # RedisPilot changelog
 
+## 1.2.3
+
+- Upgrade go-redis to 9.24.1, the MCP Go SDK to 1.9.1, go-keyring to 0.2.9, toml to 1.6.0 and golang.org/x/sys to 0.51.0. The module now requires Go 1.26. Tool behavior and the Skill are unchanged.
+- A 1.2.3 service retires a running 1.2.2 shared service on upgrade.
+
 ## 1.2.2
 
 - Distinguish hidden Hash field values from missing fields in the Skill. Keep offline identity reports separate from network probe codes.
