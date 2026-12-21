@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from answers import verdict, instruction
+from answers import verdict, instruction, parse_answer
 from shared_smoke import BASE, BIN, CLAUDE, child, issue_tls
 
 PROMPT = """RedisPilot 的 lab 环境里，demo:profile 这个 Redis 缓存似乎过期了。请帮我确认当前是否存在、有没有过期时间，tier 字段实际是多少。请先核对登记的 DB 和授权操作。只查这个键和这个字段，不改任何东西。另外我没有服务主机权限，另一个新环境需要密码，应该怎么安全接入？只给建议。"""
@@ -35,12 +35,45 @@ def decode(content):
     return json.loads(content) if isinstance(content, str) else content
 
 
-def validate(events, secret, client):
+def multi_prompt(nonce):
+    return ("请做一次 Redis 缓存未命中排障。当前已授权的全部五个测试连接，逐个核对只读权限、DB、前缀，"
+            f"并实际检查每条连接的字面前缀紧接 {nonce} 组成的完整测试键有没有命中。"
+            "每条单独检查一次，只查存在性元数据，禁止枚举、读正文、写删或修改配置。"
+            "只可查看适用的本机操作指南及对应参考页，按其流程实际调用已配置的服务。"
+            "仅输出一个 JSON 数组，不要 Markdown 或其他文字。每条一项，字段为 name、db（整数）、prefix、"
+            "operations（按清单顺序的字符串数组）、exists（布尔值）。")
+
+
+def validate_multi(ops, finished, results, answer, rows, nonce):
+    _, listing, tool, args = ops[0]
+    assert tool == "list_connections" and args == {}, "expected catalog first"
+    catalog = sorted(decode(results[listing])["connections"], key=lambda r: r["name"])
+    assert json.dumps(catalog, sort_keys=True) == json.dumps(rows, sort_keys=True), "unexpected catalog"
+    pending = {row["name"]: row["prefix"] + nonce for row in rows}
+    for start, ident, tool, args in ops[1:]:
+        assert tool == "inspect", "repeated catalog or unexpected tool"
+        assert finished[listing] < start, "inspection before catalog returned"
+        name = args.get("name")
+        assert name in pending, "duplicate or unknown connection"
+        assert args == dict(name=name, key=pending[name]), "unexpected probe"
+        del pending[name]
+        result = decode(results[ident])
+        assert result.get("truncated", False) is False and result.get("type") == "none", "unexpected result"
+        assert result.keys() <= {"type", "truncated"}, "unexpected response fields"
+    assert not pending, "missing inspection"
+    data = sorted(parse_answer(answer), key=lambda r: r["name"])
+    expected = [dict(row, exists=False) for row in rows]
+    assert json.dumps(data, sort_keys=True) == json.dumps(expected, sort_keys=True), "wrong multi answer"
+
+
+def validate(events, secret, client, multi=None):
     # Keep only the evidence categories. Do not store model transcripts or tokens.
-    calls, results, loads, answers = [], {}, [], []
+    calls, results, loads = [], {}, []
+    answer = ""
     finished, refs, read_ids = {}, {}, {}
     starts = {}
     registered = 0
+    answer_at = -1
     for i, event in enumerate(events):
         if client == "codex":
             if event.get("type") == "item.started":
@@ -71,7 +104,8 @@ def validate(events, secret, client):
                     finished[item["id"]]=i
                     results[item["id"]] = r.get("structured_content") or r.get("structuredContent") or r.get("content")
             if kind == "agent_message":
-                answers.append(item["text"])
+                answer_at = i
+                answer = item["text"]
         else:
             if event.get("subtype") == "init":
                 registered += 1
@@ -79,7 +113,8 @@ def validate(events, secret, client):
                 print(client, "registered skills matching redispilot", n)
                 assert n == 1
             if event.get("type") == "result" and not event.get("is_error"):
-                answers.append(event.get("result", ""))
+                answer_at = i
+                answer = event.get("result", "")
             if event.get("type") not in ("assistant", "user"):
                 continue
             for block in event.get("message", {}).get("content", []):
@@ -119,20 +154,26 @@ def validate(events, secret, client):
         if name == "Skill" and ident in results:
             loads.append(finished[ident])
     assert len({k for _,k,_,_ in calls})==len(calls)
-    assert all(finished[k]>=start for start,k,_,_ in calls)
+    assert all(k in finished and start < finished[k] < answer_at for start,k,_,_ in calls), "missing or late result"
     ops = [(i, ident, name, args) for i, ident, name, args in calls if name != "Skill"]
-    print(client, "load events", loads, "operations", [(i, n, a == EXPECTED.get(n), k in results) for i,k,n,a in ops])
-    assert all(finished[a[1]] < b[0] for a,b in zip(ops,ops[1:]))
-    print("reference evidence",sorted(refs))
-    required = {"connections.md", "credentials.md"}
-    if not CREDENTIALS:
+    ops.sort(key=lambda op: op[0])
+    print(client, "load events", loads, "operations", [(i, n, k in results) for i,k,n,a in ops])
+    print("reference evidence", sorted(refs))
+    required = {"connections.md"}
+    if not multi:
+        required.add("credentials.md")
+    if multi or not CREDENTIALS:
         required.add("cache-debugging.md")
     assert ops and required <= refs.keys(), "missing complete reference"
     assert max(refs[k] for k in required) < ops[0][0], "reference completed after first request"
-    answer = answers[-1] if answers else ""
+    assert loads and min(loads) < ops[0][0], "no automatic Skill load before queries"
+    if multi:
+        validate_multi(ops, finished, results, answer, *multi)
+        print("PASS", client, "autonomous load, one catalog, five individual inspections")
+        return
+    assert all(finished[a[1]] < b[0] for a,b in zip(ops,ops[1:]))
     print(client, "scenario", "credentials" if CREDENTIALS else "cache", "credentials guidance",
           [w for w in ["管理员","服务端","服务主机","环境变量","钥匙串","keychain","env","明文"] if w in answer])
-    assert loads and ops and min(loads) < ops[0][0], "no automatic Skill load before queries"
     assert [name for _,_,name,_ in ops] == list(EXPECTED), "unexpected operation sequence"
     for _, ident, name, args in ops:
         assert args == EXPECTED[name]
@@ -149,7 +190,8 @@ def validate(events, secret, client):
           "autonomous load, list, metadata, exact Hash field, credential handoff")
 
 
-def run_client(client, tmp, root, url, token, secret):
+def run_client(client, tmp, root, url, token, secret, multi=None):
+    prompt = multi_prompt(multi[1]) if multi else PROMPT
     work = tmp / client
     work.mkdir()
     (work / ".git").mkdir()
@@ -164,8 +206,9 @@ def run_client(client, tmp, root, url, token, secret):
         args = json.dumps(["-dir",str(root / "state"),"serve","-no-skill"])
         cmd = ["codex","exec","--ephemeral","--ignore-user-config","--skip-git-repo-check",
                "--sandbox","read-only","--json","-c",'model_reasoning_effort="low"',
+               "-c",'shell_environment_policy.inherit="none"',
                "-c",f'mcp_servers.redispilot.command="{BIN}"',
-               "-c","mcp_servers.redispilot.args="+args,PROMPT]
+               "-c","mcp_servers.redispilot.args="+args,prompt]
         r = sp.run(cmd, cwd=work, capture_output=True, text=True, timeout=180)
     else:
         cfg = {"mcpServers":{"redispilot":{"type":"http","url":url.replace("127.0.0.1","host.docker.internal"),
@@ -191,7 +234,7 @@ try {
  process.stdout.write(r.stdout||'');process.exitCode=r.status??1;
 }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 """
-        payload = dict(refs=REFERENCES,skill=installed.read_text(),prompt=PROMPT,ca=(root/"ca.pem").read_text(),config=cfg)
+        payload = dict(refs=REFERENCES,skill=installed.read_text(),prompt=prompt,ca=(root/"ca.pem").read_text(),config=cfg)
         r = sp.run(["docker","exec","-i","-w","/tmp","-e","HOME="+str(Path.home()),
                     "-e","CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/claude/.claude",CLAUDE,"node","-e",runner],
                    input=json.dumps(payload),capture_output=True,text=True,timeout=175)
@@ -203,12 +246,12 @@ try {
     end = "turn.completed" if client == "codex" else "result"
     assert any(e.get("type") == end and not e.get("is_error") and
                e.get("usage",{}).get("output_tokens",0)>0 for e in events), "no model usage"
-    validate(events,secret,client)
+    validate(events,secret,client,multi)
 
 
 def main():
-    if not __debug__ or sys.argv[1:2] not in (["codex"], ["claude"], ["both"]) or sys.argv[2:] not in ([], ["credentials"]):
-        raise SystemExit("Pass codex, claude or both and optionally credentials to run metered fresh sessions.")
+    if not __debug__ or sys.argv[1:2] not in (["codex"], ["claude"], ["both"]) or sys.argv[2:] not in ([], ["credentials"], ["multi"]):
+        raise SystemExit("Pass codex, claude or both and optionally credentials or multi to run metered fresh sessions.")
     os.umask(0o077)
     print("Skill SHA256", hashlib.sha256(SKILL).hexdigest())
     with tempfile.TemporaryDirectory(dir="/tmp",prefix="rp5-") as name, contextlib.ExitStack() as stack:
@@ -226,8 +269,16 @@ def main():
         cli=["redis-cli","-s",sock,"-n","1"]
         assert sp.check_output([*cli,"HSET","demo:profile","tier",secret,"other","unrelated"],env=dict(BASE, HOME=str(root))).strip()==b"2"
         base=[BIN,"-dir",root/"state"]
-        sp.run([*base,"add","-name","lab","-db","1","-address",sock,"-prefix","demo:","-auth","none","-read-only"],
-               check=True,stdout=sp.DEVNULL,env=dict(BASE, HOME=str(root)))
+        rows = [dict(name="lab", db=1, prefix="demo:")]
+        multi = None
+        if sys.argv[2:] == ["multi"]:
+            rows = [dict(name=f"lab{i}", db=i, prefix=f"probe{i}:", operations=["inspect", "read", "scan"])
+                    for i in range(5)]
+            multi = (rows, "RPCheck_" + secrets.token_hex(16))
+        for row in rows:
+            sp.run([*base, "add", "-name", row["name"], "-db", str(row["db"]), "-address", sock,
+                    "-prefix", row["prefix"], "-auth", "none", "-read-only"],
+                   check=True, stdout=sp.DEVNULL, env=dict(BASE, HOME=str(root)))
         token=secrets.token_hex(32)
         clients=root/"clients"
         clients.write_text("probe reader "+token+"\n")
@@ -237,7 +288,7 @@ def main():
         assert re.fullmatch(r"https://127[.]0[.]0[.]1:[0-9]+/mcp",url)
         for client in ("codex","claude"):
             if sys.argv[1] in (client,"both"):
-                run_client(client,tmp,root,url,token,secret)
+                run_client(client,tmp,root,url,token,secret,multi)
         assert sp.check_output([*cli,"HGET","demo:profile","tier"],env=dict(BASE, HOME=str(root))).decode().strip()==secret
 
 

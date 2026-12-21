@@ -85,5 +85,72 @@ class SkillEvents(unittest.TestCase):
             self.verify(events, "claude")
 
 
+class MultiConnectionEvents(unittest.TestCase):
+    def setUp(self):
+        self.rows = [dict(name=f"lab{i}", db=i, prefix=f"cache{i}:", operations=["inspect"])
+                     for i in range(5)]
+        self.nonce = "random"
+        self.events = codex()[:3]
+        self.events[0]["item"]["aggregated_output"] = (
+            live.SKILL.decode() + live.REFERENCES["connections.md"] + live.REFERENCES["cache-debugging.md"])
+        self.events[2]["item"]["result"]["structured_content"] = {"connections": self.rows}
+        # All starts precede all results. Completion order is not request order.
+        ends = []
+        for row in self.rows:
+            args = dict(name=row["name"], key=row["prefix"] + self.nonce)
+            tool = dict(id=row["name"], server="redispilot", tool="inspect", arguments=args)
+            self.events.append(item("mcp_tool_call", "started", **tool))
+            ends.append(item("mcp_tool_call", **tool, status="completed",
+                             result=dict(content=[dict(type="text", text='{"type":"none"}')])))
+        self.events.extend(reversed(ends))
+        self.events.append(item("agent_message", text=json.dumps([dict(r, exists=False) for r in self.rows])))
+
+    def verify(self, events):
+        with contextlib.redirect_stdout(io.StringIO()):
+            live.validate(events, "", "codex", multi=(self.rows, self.nonce))
+
+    def test_parallel_inspections(self):
+        self.verify(self.events)
+
+    def test_catalog_only_or_repeated(self):
+        e = self.events
+        with self.assertRaises(AssertionError):
+            self.verify(e[:3] + e[-1:])
+        a, b = codex()[1:3]
+        a["item"]["id"] = b["item"]["id"] = "again"
+        b["item"]["result"] = e[2]["item"]["result"]
+        with self.assertRaises(AssertionError):
+            self.verify(e[:3] + [a, b] + e[3:])
+
+    def test_out_of_order_or_missing(self):
+        e = self.events
+        for events in (e[:2]+[e[3], e[2]]+e[4:], e[:3]+e[4:-2]+e[-1:], e[:-2]+e[-1:]+e[-2:-1]):
+            with self.assertRaises(AssertionError):
+                self.verify(events)
+
+    def test_wrong_or_duplicate_target(self):
+        for args in (dict(name="lab0", key="cache1:random"), dict(name="lab1", key="cache1:random"),
+                     dict(name="lab0", key="cache0:random", checks={"encoding":"json"})):
+            self.events[-2]["item"]["arguments"] = args
+            with self.assertRaises(AssertionError):
+                self.verify(self.events)
+
+    def test_wrong_answer_type(self):
+        self.events[-1]["item"]["text"] = self.events[-1]["item"]["text"].replace("false", "0")
+        with self.assertRaises(AssertionError):
+            self.verify(self.events)
+
+    def test_duplicate_field(self):
+        item = self.events[-1]["item"]
+        item["text"] = item["text"].replace('"exists": false', '"exists": true, "exists": false')
+        with self.assertRaises(ValueError):
+            self.verify(self.events)
+
+    def test_wrong_result(self):
+        self.events[-2]["item"]["result"] = dict(structured_content=dict(type="string"))
+        with self.assertRaises(AssertionError):
+            self.verify(self.events)
+
+
 if __name__ == "__main__":
     unittest.main()

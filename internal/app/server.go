@@ -42,7 +42,9 @@ func tool[I, O any](catalog toolCatalog, name, desc string, readOnly, destructiv
 
 // Both catalogs share the same discovery workflow. Clients without Skills
 // can still call the MCP tools directly.
-const catalogGuide = " If the redispilot Skill is installed, load it first. Finish reading references/connections.md and all task-specific guides before this call, never in parallel with it. Reuse one listing per task unless grants or connections change."
+const catalogGuide = " If the redispilot Skill is installed, load it first. Finish reading references/connections.md and all task-specific guides before this call, never in parallel with it. " +
+	"Use one result for the whole task. If key checks were requested, proceed directly to inspect for the authorized targets. " +
+	"List again only on reconnect, changed connections or grants, or explicit refresh."
 
 func newServer(p *pilot, d deployment) (*mcp.Server, error) {
 	if p.grants != nil {

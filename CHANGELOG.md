@@ -1,5 +1,10 @@
 # RedisPilot changelog
 
+## 1.2.4
+
+- Guide clients from one connection listing to the requested key checks. Distinguish an explicit request for all targets from an ambiguous single target. Report missing checks separately from cache misses.
+- Add offline trace tests and an optional five-connection model check. Verify upgrades from the original 1.2.2 and 1.2.3 Skill bundles.
+
 ## 1.2.3
 
 - Upgrade go-redis to 9.24.1, the MCP Go SDK to 1.9.1, go-keyring to 0.2.9, toml to 1.6.0 and golang.org/x/sys to 0.51.0. The module now requires Go 1.26. Tool behavior and the Skill are unchanged.
