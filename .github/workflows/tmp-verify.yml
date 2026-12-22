@@ -1,0 +1,43 @@
+name: tmp verify 1.2.5 upgrade
+on: push
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+      - name: Prepare binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q redis-server redis-tools
+          mkdir old new ctl
+          gh release download v1.2.4 -R "$GITHUB_REPOSITORY" -p redispilot-1.2.4-linux-amd64.tar.gz
+          echo "5e7edcf9b20f7eb5af5fa5822f119f3fdc7e69c5f05bb8fd22745de5be098ce1  redispilot-1.2.4-linux-amd64.tar.gz" | sha256sum -c
+          tar -xzf redispilot-1.2.4-linux-amd64.tar.gz -C old
+          CGO_ENABLED=0 go build -trimpath -o new/redispilot . && cp -R skills new/ && rm new/skills/embed.go
+          sed -i '/6a32fa517e95ef82/d' internal/compat/versions.go
+          CGO_ENABLED=0 go build -trimpath -o ctl/redispilot .
+          git checkout internal/compat/versions.go
+      - if: always()
+        run: sh .verify/tmp_run.sh skill new/redispilot
+      - if: always()
+        run: sh .verify/tmp_run.sh service new/redispilot
+      - if: always()
+        run: sh .verify/tmp_run.sh setup new/redispilot
+      - if: always()
+        run: sh .verify/tmp_run.sh scan new/redispilot
+      - name: Control without the 1.2.4 registration must refuse
+        if: always()
+        run: |
+          mkdir -p h/skills; HOME=$PWD/h old/redispilot-1.2.4-linux-amd64/redispilot skill -out h/skills
+          out=$(HOME=$PWD/h ctl/redispilot skill -out h/skills -action update 2>&1) && rc=0 || rc=$?
+          echo "::notice title=control exit $rc::$out"
+          test "$rc" -ne 0
