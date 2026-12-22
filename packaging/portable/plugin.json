@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "redispilot",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "RedisPilot local Redis tools and skill"
 }

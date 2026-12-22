@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
 print("PASS RC5 -> candidate -> RC5 -> candidate, six files, custom edits preserved")
 
 for previous, label in [("1.0.2","1.0.0-rc.6..1.0.2"),("1.1.0","1.1.0..1.2.0"),("1.2.0","1.1.0..1.2.0"),("1.2.1","1.2.1"),
-                        ("1.2.2","1.2.2..1.2.3"),("1.2.3","1.2.2..1.2.3")]:
+                        ("1.2.2","1.2.2..1.2.3"),("1.2.3","1.2.2..1.2.3"),("1.2.4","1.2.4")]:
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         dest=root/".agents/skills"
