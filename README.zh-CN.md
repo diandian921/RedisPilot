@@ -122,6 +122,8 @@ flowchart LR
 | `read` | 分页读取 String、Hash、List、Set、ZSet 和 Stream | 可能返回敏感内容 |
 | `scan` | 按字面前缀分页找键 | 一页为空时仍要检查 `truncated` |
 
+键空间 `scan` 仅支持独立实例。CLI 和 MCP 在每页用 `HELLO 2` 核实模式，遇到 Redis Cluster 或无法确认模式时返回错误。单节点游标结束不能证明遍历了整个集群，扫描失败也不能据此判断键不存在。
+
 用 `read -fields-only` 列出 Hash 字段名，用 `read -stream-count 8` 每页读取最多八条 Stream 记录。MCP 对应参数为 `fields_only` 和 `stream_count`。检查每页的 `skipped` 和末页的 `truncated`。CLI 加 `-strict` 后，漏项或未读完都会返回非零退出码。
 
 ### 跨环境调试

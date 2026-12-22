@@ -120,6 +120,8 @@ Four tools are available by default. Pass a connection name to each key lookup.
 | `read` | Read String, Hash, List, Set, ZSet or Stream pages | May return sensitive content |
 | `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
 
+Keyspace `scan` requires a standalone endpoint. The CLI and MCP check the mode with `HELLO 2` on each page and reject Redis Cluster or an unconfirmed mode. A node-local cursor cannot establish cluster-wide coverage. A failed scan gives no evidence that a key is absent.
+
 Use `-strict` with `read` or `scan` to fail on skipped items or an unfinished last page. For `read`, use `-fields-only` for Hash field names or `-stream-count 8` for up to eight Stream records per page. Use `-redact` with list, read or scan to reduce output. These options do not change permissions.
 
 ### Compare environments

@@ -1,5 +1,9 @@
 # RedisPilot changelog
 
+## Unreleased
+
+- Reject keyspace scans on Redis Cluster and endpoints that cannot confirm standalone mode through `HELLO 2`. CLI and MCP previously returned a node-local page as complete, even with `scan -strict`.
+
 ## 1.2.4
 
 - Guide clients from one connection listing to the requested key checks. Distinguish an explicit request for all targets from an ambiguous single target. Report missing checks separately from cache misses.

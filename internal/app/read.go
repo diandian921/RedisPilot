@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +107,29 @@ func (pc *pageCache) finish(page Page, pos position) Page {
 	return page
 }
 
+// A zero cursor on a cluster node only completes that node's keyspace.
+// Check after authorization, on the same pooled connection as SCAN. Never
+// cache a mode by alias or follow other nodes outside the configured endpoint.
+func requireStandaloneScan(ctx context.Context, conn *redis.Conn) error {
+	hello, err := conn.Hello(ctx, 2, "", "", "").Result()
+	if err != nil {
+		switch cause := classify(err); cause {
+		case errACL, errResponse:
+			return fmt.Errorf("scan requires HELLO 2 to verify standalone mode: %w", cause)
+		default:
+			return cause
+		}
+	}
+	switch hello["mode"] {
+	case "standalone":
+		return nil
+	case "cluster":
+		return errors.New("scan does not support Redis Cluster: a single node cannot enumerate the full keyspace")
+	default:
+		return errors.New("scan requires standalone Redis: HELLO 2 did not confirm standalone mode")
+	}
+}
+
 func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 	if !literal(in.Prefix) {
 		return Page{}, errPrefix
@@ -115,6 +139,11 @@ func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 		if err != nil {
 			return Page{}, err
 		}
+		conn := c.Conn()
+		defer conn.Close()
+		if err := requireStandaloneScan(ctx, conn); err != nil {
+			return Page{}, err
+		}
 		// COUNT is advisory. Keep the cursor at the first unvisited slot on
 		// time or quota exhaustion, even after an entirely empty batch.
 		until := time.Now().Add(100 * time.Millisecond)
@@ -122,7 +151,7 @@ func (p *pilot) scan(ctx context.Context, in Scan) (Page, error) {
 			if i > 0 && (pos.next == 0 || time.Now().After(until) || !admission.More(ctx, in.Name, "scan")) {
 				break
 			}
-			pos.pending, pos.next, err = c.Scan(ctx, pos.next, in.Prefix+"*", 64).Result()
+			pos.pending, pos.next, err = conn.Scan(ctx, pos.next, in.Prefix+"*", 64).Result()
 			if err != nil {
 				return Page{}, classify(err)
 			}
