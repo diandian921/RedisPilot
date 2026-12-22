@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Reject keyspace scans on Redis Cluster and endpoints that cannot confirm standalone mode through `HELLO 2`. CLI and MCP previously returned a node-local page as complete, even with `scan -strict`.
+- Document the standalone-only scan limit in the Skill. Agents stop enumerating on a rejected scan and report the result as unverified, never as an empty result or a missing key.
 
 ## 1.2.4
 
