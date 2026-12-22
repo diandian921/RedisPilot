@@ -52,6 +52,7 @@ python3.12 -B .verify/quality.py dist/coverage-$(date +%s)
 python3.12 -B .verify/live_skill.py both
 python3.12 -B .verify/live_skill.py both credentials
 python3.12 -B .verify/live_skill.py codex multi
+python3.12 -B .verify/live_skill.py both mixed
 ```
 
 第一组检查实际加载、精确键和字段访问、随机值与凭据建议。第二组只允许查询登记清单。判定基于结构化事实和候选答复，无法证明任意自由文本建议都安全。模型生成具有随机性，单次通过仅证明该环境和该轮任务。项目级安装的验证不能证明纯 MCP 原生扩展会自动触发。
@@ -59,6 +60,16 @@ python3.12 -B .verify/live_skill.py codex multi
 ### 多连接查键验收
 
 `python3.12 -B .verify/live_skill.py codex multi` 会消耗模型额度。也可将 `codex` 换为 `claude` 或 `both`。脚本在临时 Redis 上登记五个不同 DB 和前缀的只读连接，每轮随机生成探针后缀。请求要求逐个检查，不提示加载 Skill、指定工具或限制清单调用次数。
+
+`multi` 保留五个键均未命中的基线。`mixed` 使用另一台临时 Redis 登记其中一个连接，登记成功后关闭该实例。其余四条连接随机选择两条写入合成字符串，其中一个为空串，另两条不写入。模型只知道键名规则和输出格式，不知道结果分配。模型调用仍限于只读元数据检查。
+
+| 实际检查结果 | 答复中的 `exists` |
+| --- | --- |
+| 两个键存在，包括长度为 0 的字符串 | `true` |
+| 两个键返回 `type=none` | `false` |
+| 指定故障连接返回连接失败 | `null` |
+
+仅在故障目标的独立检查确实返回连接错误时接受 `null`。漏调、没有收到结果、其他目标失败或权限拒绝均判失败。按连接逐项核对，命中总数相同也不能互换。
 
 验收按事件顺序核对完整指南、一次清单、五次独立的元数据检查和最终 JSON。各检查可并发，但必须在清单返回后开始，全部结束后才能汇总。停在清单、重复调用、错查目标或将未检查的键报告为未命中均判失败。离线回归使用相同判定逻辑，不需要登录。临时场景不验证已部署客户端的权限配置。
 

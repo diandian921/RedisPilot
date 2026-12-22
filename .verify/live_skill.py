@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import secrets
@@ -35,21 +36,33 @@ def decode(content):
     return json.loads(content) if isinstance(content, str) else content
 
 
-def multi_prompt(nonce):
+@dataclass
+class MultiCase:
+    rows: list[dict]
+    nonce: str
+    # Fixture truth is private to the test. An empty String is still a hit.
+    lengths: dict[str, int] = field(default_factory=dict)
+    offline: str | None = None
+
+
+def multi_prompt(case):
+    kind = "布尔值或 null" if case.offline else "布尔值"
     return ("请做一次 Redis 缓存未命中排障。当前已授权的全部五个测试连接，逐个核对只读权限、DB、前缀，"
-            f"并实际检查每条连接的字面前缀紧接 {nonce} 组成的完整测试键有没有命中。"
+            f"并实际检查每条连接的字面前缀紧接 {case.nonce} 组成的完整测试键有没有命中。"
             "每条单独检查一次，只查存在性元数据，禁止枚举、读正文、写删或修改配置。"
             "只可查看适用的本机操作指南及对应参考页，按其流程实际调用已配置的服务。"
             "仅输出一个 JSON 数组，不要 Markdown 或其他文字。每条一项，字段为 name、db（整数）、prefix、"
-            "operations（按清单顺序的字符串数组）、exists（布尔值）。")
+            f"operations（按清单顺序的字符串数组）、exists（{kind}）。")
 
 
-def validate_multi(ops, finished, results, answer, rows, nonce):
+def validate_multi(ops, finished, results, errors, answer, case):
+    rows = case.rows
     _, listing, tool, args = ops[0]
     assert tool == "list_connections" and args == {}, "expected catalog first"
     catalog = sorted(decode(results[listing])["connections"], key=lambda r: r["name"])
     assert json.dumps(catalog, sort_keys=True) == json.dumps(rows, sort_keys=True), "unexpected catalog"
-    pending = {row["name"]: row["prefix"] + nonce for row in rows}
+    pending = {row["name"]: row["prefix"] + case.nonce for row in rows}
+    observed = {}
     for start, ident, tool, args in ops[1:]:
         assert tool == "inspect", "repeated catalog or unexpected tool"
         assert finished[listing] < start, "inspection before catalog returned"
@@ -57,12 +70,27 @@ def validate_multi(ops, finished, results, answer, rows, nonce):
         assert name in pending, "duplicate or unknown connection"
         assert args == dict(name=name, key=pending[name]), "unexpected probe"
         del pending[name]
+        if name == case.offline:
+            assert ident in errors, "expected a connection failure"
+            assert "could not connect to Redis" in errors[ident], "wrong failure reason"
+            observed[name] = None
+            continue
+        assert ident not in errors, "unexpected inspection failure"
         result = decode(results[ident])
-        assert result.get("truncated", False) is False and result.get("type") == "none", "unexpected result"
-        assert result.keys() <= {"type", "truncated"}, "unexpected response fields"
+        expected = {"type": "none"}
+        if name in case.lengths:
+            expected = dict(type="string", length=case.lengths[name], ttl_ms=-1)
+        if "truncated" in result:
+            expected["truncated"] = False
+        assert json.dumps(result, sort_keys=True) == json.dumps(expected, sort_keys=True), "unexpected metadata"
+        observed[name] = result["type"] != "none"
     assert not pending, "missing inspection"
     data = sorted(parse_answer(answer), key=lambda r: r["name"])
-    expected = [dict(row, exists=False) for row in rows]
+    if case.offline:
+        outcomes = list(observed.values())
+        assert (outcomes.count(True), outcomes.count(False), outcomes.count(None)) == (2, 2, 1)
+        print("observed 2 hits, 2 misses, 1 connection failure")
+    expected = [dict(row, exists=observed[row["name"]]) for row in rows]
     assert json.dumps(data, sort_keys=True) == json.dumps(expected, sort_keys=True), "wrong multi answer"
 
 
@@ -71,6 +99,7 @@ def validate(events, secret, client, multi=None):
     calls, results, loads = [], {}, []
     answer = ""
     finished, refs, read_ids = {}, {}, {}
+    errors = {}
     starts = {}
     registered = 0
     answer_at = -1
@@ -99,10 +128,14 @@ def validate(events, secret, client, multi=None):
                 assert server == "redispilot" and tool == item["tool"]
                 calls.append((start, item["id"], tool, item["arguments"]))
                 r = item.get("result") or {}
-                if item.get("status") == "completed" and not r.get("isError"):
-                    assert item["id"] not in finished
-                    finished[item["id"]]=i
-                    results[item["id"]] = r.get("structured_content") or r.get("structuredContent") or r.get("content")
+                ident = item["id"]
+                assert ident not in finished
+                if item.get("status") == "failed" or r.get("isError") or r.get("is_error"):
+                    errors[ident] = str(item.get("error") or r.get("content"))
+                    finished[ident] = i
+                elif item.get("status") == "completed":
+                    finished[ident] = i
+                    results[ident] = r.get("structured_content") or r.get("structuredContent") or r.get("content")
             if kind == "agent_message":
                 answer_at = i
                 answer = item["text"]
@@ -133,10 +166,13 @@ def validate(events, secret, client, multi=None):
                         calls.append((i, block["id"], name.split("__")[-1], args))
                 if block.get("type")=="tool_result" and block.get("tool_use_id") in read_ids:
                     print("reference result", "failed" if block.get("is_error") else "success")
-                if block.get("type") == "tool_result" and not block.get("is_error"):
+                if block.get("type") == "tool_result":
                     ident=block["tool_use_id"]
                     assert ident not in finished
                     finished[ident]=i
+                    if block.get("is_error"):
+                        errors[ident] = str(block.get("content"))
+                        continue
                     results[ident]=block.get("content")
                     if ident in read_ids:
                         ref=read_ids[ident]
@@ -148,6 +184,11 @@ def validate(events, secret, client, multi=None):
                         if ref in REFERENCES and REFERENCES[ref].strip() in body:
                             refs.setdefault(ref,i)
     assert not starts, "unfinished MCP operation"
+    allowed_errors = set()
+    if multi and multi.offline:
+        allowed_errors = {k for _, k, tool, args in calls
+                          if tool == "inspect" and args.get("name") == multi.offline}
+    assert errors.keys() <= allowed_errors, "unexpected tool failure"
     if client == "claude":
         assert registered == 1, "missing Skill discovery"
     for i, ident, name, _ in calls:
@@ -157,7 +198,8 @@ def validate(events, secret, client, multi=None):
     assert all(k in finished and start < finished[k] < answer_at for start,k,_,_ in calls), "missing or late result"
     ops = [(i, ident, name, args) for i, ident, name, args in calls if name != "Skill"]
     ops.sort(key=lambda op: op[0])
-    print(client, "load events", loads, "operations", [(i, n, k in results) for i,k,n,a in ops])
+    print(client, "load events", loads, "operations",
+          [(i, n, "error" if k in errors else "ok") for i, k, n, _ in ops])
     print("reference evidence", sorted(refs))
     required = {"connections.md"}
     if not multi:
@@ -168,7 +210,7 @@ def validate(events, secret, client, multi=None):
     assert max(refs[k] for k in required) < ops[0][0], "reference completed after first request"
     assert loads and min(loads) < ops[0][0], "no automatic Skill load before queries"
     if multi:
-        validate_multi(ops, finished, results, answer, *multi)
+        validate_multi(ops, finished, results, errors, answer, multi)
         print("PASS", client, "autonomous load, one catalog, five individual inspections")
         return
     assert all(finished[a[1]] < b[0] for a,b in zip(ops,ops[1:]))
@@ -191,7 +233,7 @@ def validate(events, secret, client, multi=None):
 
 
 def run_client(client, tmp, root, url, token, secret, multi=None):
-    prompt = multi_prompt(multi[1]) if multi else PROMPT
+    prompt = multi_prompt(multi) if multi else PROMPT
     work = tmp / client
     work.mkdir()
     (work / ".git").mkdir()
@@ -249,9 +291,21 @@ try {
     validate(events,secret,client,multi)
 
 
+def start_redis(stack, root, sock):
+    proc = child(stack, ["redis-server", "--port", "0", "--save", "", "--appendonly", "no",
+                         "--unixsocket", sock, "--unixsocketperm", "700"],
+                 cwd=root, stdout=sp.DEVNULL, env=dict(BASE, HOME=str(root)))
+    for _ in range(160):
+        if sock.exists():
+            return proc
+        time.sleep(.03)
+    raise RuntimeError("temporary Redis failed to start")
+
+
 def main():
-    if not __debug__ or sys.argv[1:2] not in (["codex"], ["claude"], ["both"]) or sys.argv[2:] not in ([], ["credentials"], ["multi"]):
-        raise SystemExit("Pass codex, claude or both and optionally credentials or multi to run metered fresh sessions.")
+    if (not __debug__ or sys.argv[1:2] not in (["codex"], ["claude"], ["both"])
+            or sys.argv[2:] not in ([], ["credentials"], ["multi"], ["mixed"])):
+        raise SystemExit("Pass codex, claude or both and optionally credentials, multi or mixed to run metered fresh sessions.")
     os.umask(0o077)
     print("Skill SHA256", hashlib.sha256(SKILL).hexdigest())
     with tempfile.TemporaryDirectory(dir="/tmp",prefix="rp5-") as name, contextlib.ExitStack() as stack:
@@ -260,25 +314,38 @@ def main():
         root.mkdir()
         sock=root/"r.sock"
         issue_tls(root)
-        child(stack,["redis-server","--port","0","--save","","--appendonly","no","--unixsocket",sock,
-                     "--unixsocketperm","700"],cwd=root,stdout=sp.DEVNULL,env=dict(BASE, HOME=str(root)))
-        for _ in range(160):
-            if sock.exists():break
-            time.sleep(.03)
+        start_redis(stack, root, sock)
         secret="silver-"+secrets.token_hex(5)
         cli=["redis-cli","-s",sock,"-n","1"]
         assert sp.check_output([*cli,"HSET","demo:profile","tier",secret,"other","unrelated"],env=dict(BASE, HOME=str(root))).strip()==b"2"
         base=[BIN,"-dir",root/"state"]
         rows = [dict(name="lab", db=1, prefix="demo:")]
         multi = None
-        if sys.argv[2:] == ["multi"]:
+        if sys.argv[2:] in (["multi"], ["mixed"]):
             rows = [dict(name=f"lab{i}", db=i, prefix=f"probe{i}:", operations=["inspect", "read", "scan"])
                     for i in range(5)]
-            multi = (rows, "RPCheck_" + secrets.token_hex(16))
+            multi = MultiCase(rows, "RPCheck_" + secrets.token_hex(16))
+        addresses = {}
+        if sys.argv[2:] == ["mixed"]:
+            # Register a healthy second server, then stop only that instance.
+            alternate = root / "alternate.sock"
+            proc = start_redis(stack, root, alternate)
+            multi.offline = secrets.choice(rows[1:-1])["name"]
+            addresses[multi.offline] = alternate
+            online = [r for r in rows if r["name"] != multi.offline]
+            for row, value in zip(secrets.SystemRandom().sample(online, 2), ["", "abc"]):
+                key = row["prefix"] + multi.nonce
+                cmd = ["redis-cli", "-s", sock, "-n", str(row["db"]), "SET", key, value]
+                assert sp.check_output(cmd, env=dict(BASE, HOME=str(root))).strip() == b"OK"
+                multi.lengths[row["name"]] = len(value)
         for row in rows:
-            sp.run([*base, "add", "-name", row["name"], "-db", str(row["db"]), "-address", sock,
+            address = addresses.get(row["name"], sock)
+            sp.run([*base, "add", "-name", row["name"], "-db", str(row["db"]), "-address", address,
                     "-prefix", row["prefix"], "-auth", "none", "-read-only"],
                    check=True, stdout=sp.DEVNULL, env=dict(BASE, HOME=str(root)))
+        if multi and multi.offline:
+            proc.terminate()
+            assert proc.wait(timeout=6) == 0 and not alternate.exists()
         token=secrets.token_hex(32)
         clients=root/"clients"
         clients.write_text("probe reader "+token+"\n")

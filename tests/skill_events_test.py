@@ -30,7 +30,7 @@ def codex():
     ]
 
 
-def claude():
+def claude(guide="credentials.md"):
     out = [dict(type="system", subtype="init", skills=["redispilot"])]
     def call(name, args, result):
         i = str(len(out))
@@ -39,7 +39,7 @@ def claude():
         out.append(dict(type="user", message=dict(content=[
             dict(type="tool_result", tool_use_id=i, content=result)])))
     call("Skill", {"skill": "redispilot"}, "loaded")
-    for name in ("connections.md", "credentials.md"):
+    for name in ("connections.md", guide):
         call("Read", dict(file_path="redispilot/references/" + name), live.REFERENCES[name])
     call("mcp__redispilot__list_connections", {}, json.dumps(CATALOG))
     out.append(dict(type="result", result=ANSWER))
@@ -107,7 +107,7 @@ class MultiConnectionEvents(unittest.TestCase):
 
     def verify(self, events):
         with contextlib.redirect_stdout(io.StringIO()):
-            live.validate(events, "", "codex", multi=(self.rows, self.nonce))
+            live.validate(events, "", "codex", multi=live.MultiCase(self.rows, self.nonce))
 
     def test_parallel_inspections(self):
         self.verify(self.events)
@@ -150,6 +150,97 @@ class MultiConnectionEvents(unittest.TestCase):
         self.events[-2]["item"]["result"] = dict(structured_content=dict(type="string"))
         with self.assertRaises(AssertionError):
             self.verify(self.events)
+
+
+class MixedConnectionEvents(unittest.TestCase):
+    def setUp(self):
+        self.rows = [dict(name=f"lab{i}", db=i, prefix=f"cache{i}:", operations=["inspect"])
+                     for i in range(5)]
+        self.multi = live.MultiCase(self.rows, "random", {"lab0": 0, "lab4": 3}, "lab2")
+        self.answer = [dict(r, exists=v) for r, v in zip(self.rows, [True, False, None, False, True])]
+        self.results = [dict(type="string", length=0, ttl_ms=-1), dict(type="none"),
+                        "could not connect to Redis", dict(type="none"), dict(type="string", length=3, ttl_ms=-1)]
+
+    def trace(self, client):
+        catalog = {"connections": self.rows}
+        if client == "codex":
+            events = codex()[:3]
+            events[0]["item"]["aggregated_output"] = (
+                live.SKILL.decode() + live.REFERENCES["connections.md"] + live.REFERENCES["cache-debugging.md"])
+            events[2]["item"]["result"] = dict(structured_content=catalog)
+        else:
+            events = claude("cache-debugging.md")[:-1]
+            events[-1]["message"]["content"][0]["content"] = json.dumps(catalog)
+        for row, result in zip(self.rows, self.results):
+            name = row["name"]
+            args = dict(name=name, key=row["prefix"] + "random")
+            failed = isinstance(result, str)
+            if client == "codex":
+                tool = dict(id=name, server="redispilot", tool="inspect", arguments=args)
+                payload = dict(isError=True, content=[dict(type="text", text=result)]) if failed else dict(structured_content=result)
+                events.extend([item("mcp_tool_call", "started", **tool),
+                               item("mcp_tool_call", status="completed", result=payload, **tool)])
+            else:
+                call = dict(type="tool_use", id=name, name="mcp__redispilot__inspect", input=args)
+                reply = dict(type="tool_result", tool_use_id=name, is_error=failed,
+                             content=result if failed else json.dumps(result))
+                events.extend([dict(type="assistant", message=dict(content=[call])),
+                               dict(type="user", message=dict(content=[reply]))])
+        answer = json.dumps(self.answer)
+        events.append(item("agent_message", text=answer) if client == "codex" else dict(type="result", result=answer))
+        return events
+
+    def verify(self, client, events):
+        with contextlib.redirect_stdout(io.StringIO()):
+            live.validate(events, "", client, multi=self.multi)
+
+    def test_mixed(self):
+        for client in ("codex", "claude"):
+            with self.subTest(client=client):
+                self.verify(client, self.trace(client))
+
+    def test_codex_failed_status(self):
+        events = self.trace("codex")
+        failed = next(e["item"] for e in events if e["type"] == "item.completed" and e["item"].get("id") == "lab2")
+        failed.update(status="failed", result=None, error=dict(message="could not connect to Redis"))
+        self.verify("codex", events)
+
+    def test_parallel_failure_completes_last(self):
+        events = self.trace("codex")
+        starts, ends = events[3:-1:2], events[4:-1:2]
+        ends.append(ends.pop(2))
+        self.verify("codex", events[:3] + starts + ends + events[-1:])
+
+    def test_equal_totals_wrong_targets(self):
+        self.answer[1]["exists"], self.answer[2]["exists"] = None, False
+        for client in ("codex", "claude"):
+            with self.subTest(client=client), self.assertRaises(AssertionError):
+                self.verify(client, self.trace(client))
+
+    def test_misreported_outcome(self):
+        for client in ("codex", "claude"):
+            for i, wrong in [(2, False), (2, True), (0, False), (1, None), (3, True), (4, 1)]:
+                row = self.answer[i]
+                saved, row["exists"] = row["exists"], wrong
+                with self.subTest(client=client, i=i, wrong=wrong), self.assertRaises(AssertionError):
+                    self.verify(client, self.trace(client))
+                row["exists"] = saved
+
+    def test_unexpected_error_or_success(self):
+        for i, wrong in [(1, "could not connect to Redis"), (2, "permission denied"),
+                         (2, dict(type="none")), (0, dict(type="string", length=1, ttl_ms=-1))]:
+            saved, self.results[i] = self.results[i], wrong
+            for client in ("codex", "claude"):
+                with self.subTest(client=client, i=i, wrong=wrong), self.assertRaises(AssertionError):
+                    self.verify(client, self.trace(client))
+            self.results[i] = saved
+
+    def test_error_must_be_observed(self):
+        for client in ("codex", "claude"):
+            events = self.trace(client)
+            for omit in (1, 2):
+                with self.subTest(client=client, omit=omit), self.assertRaises(AssertionError):
+                    self.verify(client, events[:-5-omit] + events[-5:])
 
 
 if __name__ == "__main__":
