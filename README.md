@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#installation">Installation</a> · <a href="#quickstart">Quickstart</a> · <a href="docs/guide.md">User guide (中文)</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.2.6</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
+  <a href="CANDIDATE.md"><code>v1.2.7</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>Read-only by default</code>
 </p>
 
 # RedisPilot
@@ -35,7 +35,7 @@ go build -o bin/redispilot .
 
 For a separate local installation, run `sh scripts/install.sh` from the source or extracted archive. It installs under ~/.local/bin and refuses to overwrite an existing executable. Run the commands below from the repository root. Client registration records the absolute path to the executable. If you move it, [update the registration](docs/guide.md#预览和安装客户端配置).
 
-For a Go installation from a checkout containing this module, run `go install ./cmd/redispilot`. Once a matching tag is available, use `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.6`. Go writes the lowercase executable to GOBIN or the default Go bin directory. For packaged builds, choose macOS (darwin), Linux or Windows and match amd64 or arm64 to your machine. The macOS archives target macOS 15.0 or later on both Intel and Apple silicon. Verify the SHA-256 manifest before extraction.
+For a Go installation from a checkout containing this module, run `go install ./cmd/redispilot`. Once a matching tag is available, use `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.7`. Go writes the lowercase executable to GOBIN or the default Go bin directory. For packaged builds, choose macOS (darwin), Linux or Windows and match amd64 or arm64 to your machine. The macOS archives target macOS 15.0 or later on both Intel and Apple silicon. Verify the SHA-256 manifest before extraction.
 
 ## Quickstart
 
@@ -120,7 +120,7 @@ Four tools are available by default. Pass a connection name to each key lookup.
 | `read` | Read String, Hash, List, Set, ZSet or Stream pages | May return sensitive content |
 | `scan` | Find keys under a literal prefix | Check `truncated` even on an empty page |
 
-Keyspace `scan` requires a standalone endpoint. The CLI and MCP check the mode with `HELLO 2` on each page and reject Redis Cluster or an unconfirmed mode. A node-local cursor cannot establish cluster-wide coverage. A failed scan gives no evidence that a key is absent.
+Keyspace `scan` requires a standalone endpoint. The CLI and MCP check the mode with `HELLO 2` on each page and reject Redis Cluster or an unconfirmed mode. When Redis 4 or 5 reports that HELLO is unknown, both `INFO server` and `INFO cluster` must confirm standalone mode. A node-local cursor cannot establish cluster-wide coverage. A failed scan gives no evidence that a key is absent.
 
 Use `-strict` with `read` or `scan` to fail on skipped items or an unfinished last page. For `read`, use `-fields-only` for Hash field names or `-stream-count 8` for up to eight Stream records per page. Use `-redact` with list, read or scan to reduce output. These options do not change permissions.
 

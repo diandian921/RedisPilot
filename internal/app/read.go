@@ -114,6 +114,9 @@ func (pc *pageCache) finish(page Page, pos position) Page {
 func requireStandaloneScan(ctx context.Context, conn *redis.Conn) error {
 	hello, err := conn.Hello(ctx, 2, "", "", "").Result()
 	if err != nil {
+		if unknownHello(err) {
+			return requireLegacyStandalone(ctx, conn)
+		}
 		switch cause := classify(err); cause {
 		case errACL, errResponse:
 			return fmt.Errorf("scan requires HELLO 2 to verify standalone mode: %w", cause)

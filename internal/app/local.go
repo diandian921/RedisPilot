@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const version = "1.2.6"
+const version = "1.2.7"
 
 var errIdentity = errors.New("local service identity or settings mismatch; verify private state, binary version, permissions and credential environment")
 var errOffline = errors.New("local service offline; start local or use auto")

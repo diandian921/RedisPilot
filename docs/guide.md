@@ -141,7 +141,7 @@ bearer_token_env_var = "RP_CLIENT_TOKEN"
 - 外部来源用 `-auth env -env REDISPILOT_SECRET_SAMPLE`，由受信任的启动环境提供变量。CLI 和 stdio 服务分别需要对应的环境。环境变量变更后重启服务。连接清单只保存引用。
 - 系统凭据托管用 `add -auth keychain`，通过终端隐藏输入，或由受信任工具经标准输入传入单行密码。每个连接独享一条记录。macOS 使用钥匙串，Linux 使用 Secret Service，Windows 候选构建使用 Credential Manager。无桌面环境建议使用受控 env 引用。禁止把密码放进命令参数、地址、描述或对话。钥匙串不可用时返回错误。常规测试使用内存凭据库，独立的 keychaintest 测试使用临时 macOS 钥匙串。
 - `test -name sample` 测试当前连接。`rotate -name sample -revision REV` 校验新的托管密码或当前环境变量，成功后替换旧池。它不会修改 Redis 服务器的密码。`update` 和 `remove` 同样需要当前版本。删除只清理专属托管密码，外部来源保持不变。SQLite 和钥匙串之间没有跨库事务，异常中断可能需要人工清理残留凭据。
-- 键空间 `scan` 只支持独立 Redis。无论是否指定 `-strict`，CLI 与 MCP 每页都在执行扫描的同一连接上用 `HELLO 2` 确认 `mode=standalone`，每页增加一次往返。遇到 Redis Cluster、Sentinel、未知模式，或端点不支持、禁用或拒绝 `HELLO` 时停止，CLI 返回非零，MCP 返回工具错误。旧版 Redis 或代理无法提供该信息时也会受影响。不要把错误解释为空结果，已输出的页不代表完整清单。
+- 键空间 `scan` 只支持独立 Redis。无论是否指定 `-strict`，CLI 与 MCP 每页都在执行扫描的同一连接上用 `HELLO 2` 确认 `mode=standalone`，通常每页增加一次往返。仅当服务器明确返回旧版的未知命令错误时，才在同一连接读取 `INFO server` 和 `INFO cluster`，同时要求 Redis 4/5、`redis_mode:standalone`、`cluster_enabled:0`。拒绝授权、超时、字段重复或缺失、模式冲突和集群均停止。CLI 返回非零，MCP 返回工具错误。不要把错误解释为空结果，已输出的页不代表完整清单。切勿用单节点结果推断集群覆盖范围。
 - 该检查依据端点自报的模式，不能识别伪装成独立实例的分片代理。需要全局枚举时，请使用支持集群拓扑的工具。RedisPilot 不自动发现或连接其他节点。`-strict` 检查跳过和未完成分页，不提供并发变更下的快照保证。
 - CLI 可用 `scan -name sample -prefix demo:`、`inspect -name sample -key demo:same` 和 `read -name sample -key demo:same`。默认输出一页，可加 `-pages N` 从头连续输出最多 N 页 JSONL，最多 512 页，整次调用限时 10 秒。任一页出现 skipped 或末页仍有 truncated=true 表示结果不完整，退出码为 0 也须检查此标志。CLI 不保留跨进程游标，长结果可用同一 MCP 会话逐页读取。
 

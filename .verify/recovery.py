@@ -11,7 +11,9 @@ import tempfile
 import time
 
 BIN = Path("bin/redispilot").resolve()
+# Previous local acceptance build, before any release repackaging.
 PREVIOUS = {
+    "1.2.6": "90549d2002af6d4fa1107cf6f828275fb8c2b9473f4ce94765fa225637cf58e1",
     "1.2.5": "440257cbe28d6fcd8e93a1f26aa3adcde68c147cd5deb850eaf5714a67bc8853",
     "1.2.4": "b4500f27ffc95022f84466a9178948b199d52c3dc838b88027d26d853d770e48",
     "1.2.3": "1c6d5c1d8e4196ec8b3c4b30e790503c52bce9d7459be8167e62ce0264a76b7a",

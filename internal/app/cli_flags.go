@@ -104,7 +104,7 @@ func (o *commandOptions) bind(f *flag.FlagSet, cmd string, usage func()) error {
 		}
 	case "export", "list", "test":
 	case "scan":
-		f.StringVar(&o.scanPrefix, "prefix", "", "literal key prefix (standalone Redis only, requires HELLO 2)")
+		f.StringVar(&o.scanPrefix, "prefix", "", "literal key prefix (standalone Redis only, requires mode verification)")
 	case "read", "inspect":
 		f.StringVar(&o.key, "key", "", "exact key")
 		if cmd == "read" {

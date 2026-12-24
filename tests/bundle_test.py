@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
 print("PASS RC5 -> candidate -> RC5 -> candidate, six files, custom edits preserved")
 
 for previous, label in [("1.0.2","1.0.0-rc.6..1.0.2"),("1.1.0","1.1.0..1.2.0"),("1.2.0","1.1.0..1.2.0"),("1.2.1","1.2.1"),
-                        ("1.2.2","1.2.2..1.2.3"),("1.2.3","1.2.2..1.2.3"),("1.2.4","1.2.4")]:
+                        ("1.2.2","1.2.2..1.2.3"),("1.2.3","1.2.2..1.2.3"),("1.2.4","1.2.4"),("1.2.5","1.2.5..1.2.6"),("1.2.6","1.2.5..1.2.6")]:
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         dest=root/".agents/skills"
@@ -50,21 +50,8 @@ for previous, label in [("1.0.2","1.0.0-rc.6..1.0.2"),("1.1.0","1.1.0..1.2.0"),(
                 assert content()==original
             else:
                 assert content()=={p.relative_to("skills"):p.read_bytes() for p in Path("skills/redispilot").rglob("*.md")}
-    print("PASS",previous,"Skill upgrade and rollback")
-
-# No Skill content changed between 1.2.5 and 1.2.6. No swap or backup
-# should occur, and an edited tree must remain protected.
-with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
-    dest = root / ".agents/skills"
-    run(unpack("1.2.5", root))
-    original = content()
-    assert original == {p.relative_to("skills"): p.read_bytes() for p in Path("skills/redispilot").rglob("*.md")}
-    run(BIN, "-action", "update")
-    assert run(BIN, "-action", "check").strip() == f"installed={VERSION} available={VERSION} backup=absent"
-    assert content() == original
-    (dest / "redispilot/references/connections.md").write_text("custom")
-    edited = content()
-    run(BIN, "-action", "update", ok=False)
-    assert content() == edited
-print("PASS 1.2.5 identical Skill preserved, no backup, custom update rejected")
+        (dest / "redispilot/references/connections.md").write_text("custom")
+        edited = content()
+        run(BIN, "-action", "update", ok=False)
+        assert content() == edited
+    print("PASS",previous,"Skill upgrade and rollback, custom edits preserved")

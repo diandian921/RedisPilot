@@ -1,6 +1,6 @@
-# RedisPilot 1.2.6
+# RedisPilot 1.2.7
 
-从源码运行时，请先在仓库根目录执行 `go build -o bin/redispilot .`，然后 `cd bin`，从下方示例开始。使用本地候选包时，先核对 SHA256SUMS-1.2.6，再解压对应平台的包并进入解压目录。macOS 和 Linux 需要本机已有 redis-server 和 redis-cli。下面的命令只使用临时套接字、虚构数据和独立状态目录。示例启动独立的只读 MCP，不修改正在使用的配置。
+从源码运行时，请先在仓库根目录执行 `go build -o bin/redispilot .`，然后 `cd bin`，从下方示例开始。使用本地候选包时，先核对 SHA256SUMS-1.2.7，再解压对应平台的包并进入解压目录。macOS 和 Linux 需要本机已有 redis-server 和 redis-cli。下面的命令只使用临时套接字、虚构数据和独立状态目录。示例启动独立的只读 MCP，不修改正在使用的配置。
 
 ## 中文快速开始
 
@@ -22,7 +22,7 @@ redis-cli -s "$lab/cache.sock" SET demo:one hello EX 300
 
 ## English quick start
 
-From source, run `go build -o bin/redispilot .` and `cd bin` before the example. For an existing local package, verify the archive against SHA256SUMS-1.2.6 and run this block from the extracted directory on macOS or Linux with redis-server and redis-cli installed. The isolated server accepts local Unix socket connections. Expect hello from the read command and a configuration preview for Claude Code.
+From source, run `go build -o bin/redispilot .` and `cd bin` before the example. For an existing local package, verify the archive against SHA256SUMS-1.2.7 and run this block from the extracted directory on macOS or Linux with redis-server and redis-cli installed. The isolated server accepts local Unix socket connections. Expect hello from the read command and a configuration preview for Claude Code.
 
 ```sh
 set -eu

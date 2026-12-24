@@ -1,5 +1,9 @@
 # RedisPilot changelog
 
+## 1.2.7
+
+- Support Redis 4 and 5 keyspace scans when HELLO is unknown and both INFO sections confirm standalone mode. Check every page and reject ambiguous, denied or conflicting responses.
+
 ## 1.2.6
 
 - Target macOS 15.0 for both Darwin release architectures. Check the deployment target in CI and again in the packaged executables.

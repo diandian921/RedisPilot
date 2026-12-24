@@ -46,7 +46,7 @@
     "revise",
     "drop",
     "restrict",
-    "standalone-scan"
+    "legacy-scan", "standalone-scan"
   ],
   "test": {
     "reload-identity": {},
@@ -187,6 +187,7 @@
     "cache-checks": {},
     "diagnostic-grants": {},
     "ttl-boundaries": {},
+    "legacy-proof": {"cases": ["cluster","sentinel","newer","ambiguous","malformed","denied","conflict","duplicate","missing","blocked","disconnect"]},
     "cluster-scan": {
       "cases": [
         "cluster/cli",

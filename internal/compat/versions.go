@@ -17,6 +17,7 @@ func Retirable(version string) bool {
 // The same six files shipped in several versions. Do not infer which
 // executable installed them from a digest shared by all those releases.
 var trees = map[string]string{
+	"5429e8ce794500fcb931b61e598a12b1e4cb0c007f34c83945637f679bc7ec14": "1.2.5..1.2.6",
 	"6a32fa517e95ef8290048475b80a7e5b47963f6d1641c6b0dcc2deaa69d53681": "1.2.4",
 	"dce11020cd6bb2e0821369ff6c4cde753375a2544f36f56ad508e3674e20c0cf": "1.2.2..1.2.3",
 	"7a867beb2cb94220f30d73ebd9d25a6daa3c5a5bef25feaeefebd77e73b80c72": "1.2.1",
