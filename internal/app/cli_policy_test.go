@@ -55,7 +55,9 @@ func TestCLIInputs(t *testing.T) {
 			t.Fatal("invalid arguments accepted", args)
 		}
 	}
-	if e := withInput(t, "", func() error { return cli("add", "-name", "a", "-auth", "keychain") }); !errors.Is(e, errSecret) {
+	if e := withInput(t, "", func() error {
+		return cli("add", "-name", "a", "-auth", "keychain", "-address", "/tmp/test.sock", "-prefix", "d:")
+	}); !errors.Is(e, errSecret) {
 		t.Fatal(e)
 	}
 	check(t, cli("skill", "-out", filepath.Join(t.TempDir(), "skills")))

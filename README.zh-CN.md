@@ -5,7 +5,7 @@
   &nbsp; | &nbsp; <a href="#安装">安装</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用手册</a>
 </p>
 <p align="center">
-  <a href="CANDIDATE.md"><code>v1.2.7</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
+  <a href="CANDIDATE.md"><code>v1.3.0</code></a> <code>Go 1.26.12</code> <code>MCP · stdio / HTTP</code> <code>默认只读</code>
 </p>
 
 # RedisPilot
@@ -37,7 +37,7 @@ go build -o bin/redispilot .
 
 后续命令均在仓库根目录执行。客户端会记录可执行文件的绝对路径，移动文件后需要[更新配置](docs/guide.md#预览和安装客户端配置)。
 
-在包含该模块的源码目录可执行 `go install ./cmd/redispilot`。对应版本标签发布后，也可运行 `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.2.7`，程序名为小写 redispilot。使用安装包时，按系统选择 darwin、linux 或 windows，按处理器选择 amd64 或 arm64，Intel 和 Apple 芯片的 macOS 发行包均以 macOS 15.0 为最低部署目标。解压前核对 SHA-256 清单。
+在包含该模块的源码目录可执行 `go install ./cmd/redispilot`。对应版本标签发布后，也可运行 `go install github.com/diandian921/RedisPilot/cmd/redispilot@v1.3.0`，程序名为小写 redispilot。使用安装包时，按系统选择 darwin、linux 或 windows，按处理器选择 amd64 或 arm64，Intel 和 Apple 芯片的 macOS 发行包均以 macOS 15.0 为最低部署目标。解压前核对 SHA-256 清单。
 
 ## 快速开始
 
@@ -56,6 +56,8 @@ sh examples/compare.sh
 ### 接入自己的 Redis
 
 将示例地址、DB、前缀和键名换成获准使用的目标。下面的例子使用 TLS，密码在终端隐藏输入，由系统凭据库保存。无桌面环境可改用[环境变量引用](docs/guide.md#cli-与凭据)。
+
+经逐条授权的隔离网络可选择[受控内网直连](docs/guide.md#受控内网直连)。密码和数据以明文传输，仅允许固定私网 IPv4、系统凭据库和只读权限。套接字迁移可先预览，应用后需重新绑定按 ID 授予的权限。
 
 ```sh
 bin/redispilot add -name staging -address cache.example.invalid:6379 \

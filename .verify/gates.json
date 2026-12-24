@@ -46,7 +46,7 @@
     "revise",
     "drop",
     "restrict",
-    "legacy-scan", "standalone-scan"
+    "private-endpoint", "legacy-scan", "standalone-scan"
   ],
   "test": {
     "reload-identity": {},
@@ -88,6 +88,7 @@
     },
     "credential-policy": {},
     "credentials": {},
+    "private-endpoint": {}, "socket-migration": {},
     "doctor": {},
     "field-and-strict": {},
     "final-write-check": {},

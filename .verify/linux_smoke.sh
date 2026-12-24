@@ -35,6 +35,37 @@ test -s "$archive"
     revision=$(node -p "JSON.parse(require(\"fs\").readFileSync(\"record\")).revision")
     ./redispilot remove -name managed -revision "$revision" >/dev/null
     echo "Linux Secret Service store, retrieve and delete OK"
+    # Only synthetic secrets and a Redis bound to this disposable container.
+    ip=$(hostname -i | cut -d " " -f 1)
+    redis-server --bind "$ip" --port 16379 --save "" --appendonly no --requirepass synthetic-linux --daemonize yes
+    redis-cli -h "$ip" -p 16379 -n 1 SET demo:direct fixture >/dev/null
+    redis-cli -h "$ip" -p 16379 -n 1 SET other:key ignored >/dev/null
+    redis-server --port 0 --save "" --appendonly no --unixsocket "$PWD/old.sock" --daemonize yes
+    ./redispilot add -name moves -address "$PWD/old.sock" -auth none -read-only -db 1 -prefix demo: >old
+    rev() { node -p "JSON.parse(require(\"fs\").readFileSync(process.argv[1])).revision" "$1"; }
+    migrate() { ./redispilot migrate -name moves -revision "$(rev old)" -address "$ip:16379" -allow-private-plaintext "$@"; }
+    migrate </dev/null | grep -q "\"preview\":true"
+    if printf "%s\n" wrong | migrate -apply >out 2>err; then exit 1; fi
+    grep -q "authentication failed" err
+    ./redispilot test -name moves | grep -q "$(rev old)"
+    printf "%s\n" synthetic-linux | migrate -apply >current
+    ./redispilot doctor -name moves | grep -q "\"private_plaintext\":true"
+    ./redispilot scan -name moves -prefix demo: -strict >scan
+    grep -q "demo:direct" scan
+    if grep -q other:key scan; then exit 1; fi
+    revision=$(rev current)
+    if printf "%s\n" wrong | ./redispilot rotate -name moves -revision "$revision" >out 2>err; then exit 1; fi
+    grep -q "authentication failed" err
+    ./redispilot read -name moves -key demo:direct | grep -q fixture
+    printf "%s\n" synthetic-linux | ./redispilot add -name direct -address "$ip:16379" -read-only -db 1 -prefix demo: -allow-private-plaintext -auth keychain >added
+    ./redispilot remove -name direct -revision "$(rev added)" >/dev/null
+    redis-cli -h "$ip" -p 16379 CONFIG SET requirepass synthetic-rotated | grep -q OK
+    printf "%s\n" synthetic-rotated | ./redispilot rotate -name moves -revision "$revision" >rotated
+    test "$(rev rotated)" != "$revision"
+    ./redispilot read -name moves -key demo:direct | grep -q fixture
+    ./redispilot remove -name moves -revision "$(rev rotated)" >/dev/null
+    if grep -aqE "synthetic-(linux|rotated)" .redispilot/redispilot.db current rotated added err; then exit 1; fi
+    echo "PASS private socket migration, scoped scan and keyring rotation"
   '\''
   ! grep -a -q synthetic-linux .redispilot/redispilot.db
   ./redispilot setup -client claude -config config.json -no-skill -apply >/dev/null

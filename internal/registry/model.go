@@ -14,15 +14,16 @@ type Connection struct {
 	ID         string `json:"id"`
 	Access     string `json:"access"`
 
-	Name        string     `json:"name"`
-	Address     string     `json:"address"`
-	DB          int        `json:"db"`
-	Prefix      string     `json:"prefix"`
-	TLS         bool       `json:"tls"`
-	Username    string     `json:"username,omitempty"`
-	Description string     `json:"description,omitempty"`
-	Auth        AuthMethod `json:"auth"`
-	Revision    string     `json:"revision"`
+	Name             string     `json:"name"`
+	Address          string     `json:"address"`
+	DB               int        `json:"db"`
+	Prefix           string     `json:"prefix"`
+	TLS              bool       `json:"tls"`
+	PrivatePlaintext bool       `json:"private_plaintext,omitempty"`
+	Username         string     `json:"username,omitempty"`
+	Description      string     `json:"description,omitempty"`
+	Auth             AuthMethod `json:"auth"`
+	Revision         string     `json:"revision"`
 }
 
 // Summary is the entire public reader contract. Do not embed Connection.

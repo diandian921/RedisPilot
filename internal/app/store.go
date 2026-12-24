@@ -93,6 +93,9 @@ func scanRecord(row scanner) (record, error) {
 	if err != nil {
 		return r, err
 	}
+	if r.Auth == privateKeychain {
+		r.Auth, r.PrivatePlaintext = registry.Keychain, true
+	}
 	return r, r.validate()
 }
 
@@ -132,7 +135,7 @@ func changed(result sql.Result, err error) error {
 
 // gate:function insert
 func (s *store) insert(ctx context.Context, r record, approved bool) error {
-	if r.Access != defaultAccess && r.Access != locked || r.ID == "" {
+	if r.Access != defaultAccess && r.Access != locked || r.ID == "" || approved && r.PrivatePlaintext {
 		return errInvalid
 	}
 	if err := r.validate(); err != nil {
@@ -145,7 +148,7 @@ func (s *store) insert(ctx context.Context, r record, approved bool) error {
 	defer tx.Rollback()
 	// Diagnose a rejected insert under the same writer lock as the quota check.
 	err = changed(tx.ExecContext(ctx, "INSERT OR IGNORE INTO connections ("+columns+",approved) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM connections)<32",
-		r.Name, r.Address, r.DB, r.Prefix, r.TLS, r.Username, r.Description, r.Auth, r.Revision, r.ref, r.ID, r.Access, approved))
+		r.Name, r.Address, r.DB, r.Prefix, r.TLS, r.Username, r.Description, r.storedAuth(), r.Revision, r.ref, r.ID, r.Access, approved))
 	if errors.Is(err, errConflict) {
 		var full bool
 		err = tx.QueryRowContext(ctx, "SELECT count(*)>=32 AND NOT EXISTS(SELECT 1 FROM connections WHERE name=?) FROM connections", r.Name).Scan(&full)
@@ -230,11 +233,14 @@ func migrateAccess(db *sql.DB) error {
 }
 
 func (s *store) changeAccess(ctx context.Context, r record, access string) (Connection, error) {
+	if r.PrivatePlaintext {
+		return Connection{}, errDenied
+	}
 	prev := r.Revision
 	var err error
 	r.Revision = uuid.NewString()
 	r.Access = access
-	if err = changed(s.ExecContext(ctx, "UPDATE connections SET revision=?,access=? WHERE name=? AND revision=? AND approved=0", r.Revision, r.Access, r.Name, prev)); err != nil {
+	if err = changed(s.ExecContext(ctx, "UPDATE connections SET revision=?,access=? WHERE name=? AND revision=? AND approved=0 AND auth<>?", r.Revision, r.Access, r.Name, prev, privateKeychain)); err != nil {
 		return Connection{}, err
 	}
 	return r.Connection, nil

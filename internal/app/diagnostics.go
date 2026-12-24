@@ -67,13 +67,14 @@ func (readOptions) toolSchema() map[string]any {
 }
 
 type probeResult struct {
-	Name    string              `json:"name"`
-	DB      int                 `json:"db"`
-	TLS     bool                `json:"tls"`
-	Auth    registry.AuthMethod `json:"auth"`
-	Code    string              `json:"code"`
-	State   string              `json:"state"`
-	Elapsed int64               `json:"elapsed_ms"`
+	PrivatePlaintext bool                `json:"private_plaintext,omitempty"`
+	Name             string              `json:"name"`
+	DB               int                 `json:"db"`
+	TLS              bool                `json:"tls"`
+	Auth             registry.AuthMethod `json:"auth"`
+	Code             string              `json:"code"`
+	State            string              `json:"state"`
+	Elapsed          int64               `json:"elapsed_ms"`
 }
 
 func targetHealth(ctx context.Context, dir, name string) error {
@@ -105,7 +106,7 @@ func targetHealth(ctx context.Context, dir, name string) error {
 		if e != nil {
 			failed = errors.New("one or more Redis probes failed")
 		}
-		results = append(results, probeResult{row.Name, row.DB, row.TLS, row.Auth, code, status, time.Since(start).Milliseconds()})
+		results = append(results, probeResult{row.PrivatePlaintext, row.Name, row.DB, row.TLS, row.Auth, code, status, time.Since(start).Milliseconds()})
 	}
 	if name != "" && len(results) == 0 {
 		return errMissing

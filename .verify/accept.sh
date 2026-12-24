@@ -79,6 +79,7 @@ for mode in serve auto http; do
     grep -Fq "Claude $mode revoked current revision, read OK, delete denied, value intact" "$out/linux.log"
 done
 grep -Fq "PASS Claude plugin discovery" "$out/linux.log"
+grep -Fq "PASS private socket migration, scoped scan and keyring rotation" "$out/linux.log"
 echo "PASS linux"
 check final-audit "$python" .verify/audit_candidate.py
 echo 'All release checks passed.' > "$out/PASS"

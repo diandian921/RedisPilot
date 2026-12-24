@@ -14,7 +14,7 @@ type commandOptions struct {
 	connection                           Connection
 	deployment                           deployment
 	network                              httpConfig
-	fieldPages                           bool
+	fieldPages, apply                    bool
 	readOnly, strict, redact, fieldsOnly bool
 	streamCount                          int
 	also                                 []KeyInput
@@ -59,7 +59,15 @@ func (o *commandOptions) bind(f *flag.FlagSet, cmd string, usage func()) error {
 		f.StringVar(&o.deployment.writeID, "allow-write", "", "permit write for one stable connection ID")
 		f.StringVar(&o.deployment.deleteID, "allow-delete", "", "permit deletion for one stable connection ID")
 	}
+	if cmd == "add" || cmd == "migrate" {
+		f.BoolVar(&o.connection.PrivatePlaintext, "allow-private-plaintext", false, "send password and data without TLS to one fixed private IPv4:port (read-only keychain only)")
+	}
 	switch cmd {
+	case "migrate":
+		f.StringVar(&o.connection.Revision, "revision", "", "current socket revision from list")
+		f.StringVar(&o.connection.Address, "address", "", "new private IPv4:port")
+		f.StringVar(&o.connection.Username, "username", "", "Redis ACL username")
+		f.BoolVar(&o.apply, "apply", false, "replace socket after credential check, issue a new connection ID (default: preview)")
 	case "skill":
 		f.StringVar(&o.skillAction, "action", "install", "install, check, update or rollback")
 		f.StringVar(&o.outDir, "out", "", "explicit local skills root")

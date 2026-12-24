@@ -1,5 +1,9 @@
 # RedisPilot changelog
 
+## 1.3.0
+
+- Allow explicitly authorized, read-only private IPv4 endpoints using the system keyring without TLS. Add a preview-first socket migration and report the transport exception in local diagnostics. Reader grants must be rebound after migration.
+
 ## 1.2.7
 
 - Support Redis 4 and 5 keyspace scans when HELLO is unknown and both INFO sections confirm standalone mode. Check every page and reject ambiguous, denied or conflicting responses.

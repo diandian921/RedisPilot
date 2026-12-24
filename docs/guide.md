@@ -137,13 +137,38 @@ bearer_token_env_var = "RP_CLIENT_TOKEN"
 
 ## CLI 与凭据
 
-- `add` 验证后直接保存，`approve` 只预批目标，后续由管理端激活。免密需要明确传 `-auth none`。DB 参数只接受十进制数字，010 表示 10，08 表示 8。地址使用绝对套接字路径或 `host:port`。远端密码认证需 `-tls`，可用 `-username` 指定 ACL 用户。
+- `add` 验证后直接保存，`approve` 只预批目标，后续由管理端激活。免密需要明确传 `-auth none`。DB 参数只接受十进制数字，010 表示 10，08 表示 8。地址使用绝对套接字路径或 `host:port`。远端密码认证默认需 `-tls`，可用 `-username` 指定 ACL 用户。
 - 外部来源用 `-auth env -env REDISPILOT_SECRET_SAMPLE`，由受信任的启动环境提供变量。CLI 和 stdio 服务分别需要对应的环境。环境变量变更后重启服务。连接清单只保存引用。
 - 系统凭据托管用 `add -auth keychain`，通过终端隐藏输入，或由受信任工具经标准输入传入单行密码。每个连接独享一条记录。macOS 使用钥匙串，Linux 使用 Secret Service，Windows 候选构建使用 Credential Manager。无桌面环境建议使用受控 env 引用。禁止把密码放进命令参数、地址、描述或对话。钥匙串不可用时返回错误。常规测试使用内存凭据库，独立的 keychaintest 测试使用临时 macOS 钥匙串。
 - `test -name sample` 测试当前连接。`rotate -name sample -revision REV` 校验新的托管密码或当前环境变量，成功后替换旧池。它不会修改 Redis 服务器的密码。`update` 和 `remove` 同样需要当前版本。删除只清理专属托管密码，外部来源保持不变。SQLite 和钥匙串之间没有跨库事务，异常中断可能需要人工清理残留凭据。
 - 键空间 `scan` 只支持独立 Redis。无论是否指定 `-strict`，CLI 与 MCP 每页都在执行扫描的同一连接上用 `HELLO 2` 确认 `mode=standalone`，通常每页增加一次往返。仅当服务器明确返回旧版的未知命令错误时，才在同一连接读取 `INFO server` 和 `INFO cluster`，同时要求 Redis 4/5、`redis_mode:standalone`、`cluster_enabled:0`。拒绝授权、超时、字段重复或缺失、模式冲突和集群均停止。CLI 返回非零，MCP 返回工具错误。不要把错误解释为空结果，已输出的页不代表完整清单。切勿用单节点结果推断集群覆盖范围。
 - 该检查依据端点自报的模式，不能识别伪装成独立实例的分片代理。需要全局枚举时，请使用支持集群拓扑的工具。RedisPilot 不自动发现或连接其他节点。`-strict` 检查跳过和未完成分页，不提供并发变更下的快照保证。
 - CLI 可用 `scan -name sample -prefix demo:`、`inspect -name sample -key demo:same` 和 `read -name sample -key demo:same`。默认输出一页，可加 `-pages N` 从头连续输出最多 N 页 JSONL，最多 512 页，整次调用限时 10 秒。任一页出现 skipped 或末页仍有 truncated=true 表示结果不完整，退出码为 0 也须检查此标志。CLI 不保留跨进程游标，长结果可用同一 MCP 会话逐页读取。
+
+## 受控内网直连
+
+优先使用 TLS。仅在已核实隔离网络并获得逐条授权时，才允许把密码、键名和数据以明文发往指定私网 IPv4 和端口。私网地址本身不能证明链路可信。服务端应另设最小权限 Redis ACL。客户端到 MCP 的 HTTPS 无法保护这段链路。
+
+在服务主机上为新目标执行以下命令。示例使用保留的私网示例地址，请替换为获准的固定 IPv4、端口、DB 和前缀。密码由操作者在隐藏提示中输入，另可使用可信工具的标准输入。无需代理或附加脚本。
+
+```sh
+redispilot add -name lab -address 192.168.10.20:6379 -db 1 -prefix demo: \
+  -auth keychain -read-only -allow-private-plaintext
+redispilot doctor -name lab
+```
+
+仅接受 RFC 1918 IPv4 字面量和非零端口。域名、环回、IPv6、环境引用和写删权限均被拒绝。只可从本机 CLI 的 `add` 或 `migrate` 选择该例外。无法通过 MCP、`approve`、`import` 或全局选项开启，管理端也不能解锁写删。CLI 的 `list` 和 `doctor -name` 会标记 `private_plaintext`。客户端 reader 清单仍仅包含名称、DB、前缀和操作。
+
+已有使用免密 Unix 套接字的明确只读连接时，改用下面的迁移流程。先用 `list` 核对原始目标、DB、前缀和 revision。第一条只预览，不连接新目标、不取密码、不改变登记。目标使用 ACL 账号时，两条都加同一 `-username`。
+
+```sh
+redispilot migrate -name lab -revision REV -address 192.168.10.20:6379 -allow-private-plaintext
+redispilot migrate -name lab -revision REV -address 192.168.10.20:6379 -allow-private-plaintext -apply
+```
+
+应用时先以新凭据验证连接和 DB，保存至系统凭据库后，按原 revision 原子替换登记。验证失败时保留原连接。别名、DB、前缀、说明和只读限制保持不变，连接 ID 和 revision 更新。按 ID 授权的客户端须由管理员按原最小权限重新绑定并刷新清单。未限制 ID 的旧客户端仍可见所有已启用连接。迁移不会停用旧代理或删除其凭据。
+
+执行 `test -name lab`，用已批准的测试键核对读取和前缀扫描。仅更换密码时用 `rotate -name lab -revision REV`，无需重新迁移或更换 ID。先在上游协调好新密码，输入新密码后验证成功才会更新本机引用。回退旧版程序前先处理直连记录，旧版无法识别该认证方式。
 
 ## 受限写入与精确删除
 

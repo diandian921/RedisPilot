@@ -13,6 +13,7 @@ import time
 BIN = Path("bin/redispilot").resolve()
 # Previous local acceptance build, before any release repackaging.
 PREVIOUS = {
+    "1.2.7": "4c883a3b2e1b69abcd8e816588f19e44a6d99e6ec1cc7bee6c4134442924d57b",
     "1.2.6": "90549d2002af6d4fa1107cf6f828275fb8c2b9473f4ce94765fa225637cf58e1",
     "1.2.5": "440257cbe28d6fcd8e93a1f26aa3adcde68c147cd5deb850eaf5714a67bc8853",
     "1.2.4": "b4500f27ffc95022f84466a9178948b199d52c3dc838b88027d26d853d770e48",

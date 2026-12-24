@@ -66,6 +66,9 @@ func (s record) validate() error {
 	default:
 		return errInvalid
 	}
+	if s.PrivatePlaintext {
+		return s.validatePrivate()
+	}
 	if strings.HasPrefix(s.Address, "/") {
 		if s.TLS {
 			return errInvalid

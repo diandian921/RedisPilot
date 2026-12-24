@@ -59,7 +59,7 @@ func run(ctx context.Context, args []string) error {
 	global := flag.NewFlagSet("redispilot", flag.ContinueOnError)
 	dir := global.String("dir", filepath.Join(home, ".redispilot"), "private state directory")
 	global.Usage = func() {
-		fmt.Fprintln(os.Stderr, "redispilot [-dir DIR] [serve|auto|local|status|doctor|setup|export|import|http|approve|add|list|test|rotate|update|remove|scan|inspect|read|write|delete|skill] [flags]")
+		fmt.Fprintln(os.Stderr, "redispilot [-dir DIR] [serve|auto|local|status|doctor|setup|export|import|http|approve|add|migrate|list|test|rotate|update|remove|scan|inspect|read|write|delete|skill] [flags]")
 	}
 	if err = global.Parse(args); err != nil {
 		return err
@@ -122,6 +122,8 @@ func (o commandOptions) execute(ctx context.Context, dir, cmd string) error {
 		return o.listConnections(ctx, p)
 	case "approve", "add", "import":
 		return o.registerConnection(ctx, p, cmd)
+	case "migrate":
+		return o.migrate(ctx, p, id)
 	case "test", "rotate":
 		return o.checkCredential(ctx, p, cmd, id)
 	case "update":
@@ -209,6 +211,10 @@ func (o commandOptions) listConnections(ctx context.Context, p *pilot) error {
 func (o commandOptions) registerConnection(ctx context.Context, p *pilot, cmd string) error {
 	var value string
 	var err error
+	r := newRecord(o.connection, o.env)
+	if err = r.validate(); err != nil {
+		return err
+	}
 	if o.connection.Auth == registry.Keychain {
 		if o.env != "" || cmd == "approve" {
 			return errInvalid
@@ -218,7 +224,7 @@ func (o commandOptions) registerConnection(ctx context.Context, p *pilot, cmd st
 			return err
 		}
 	}
-	return emit(p.create(ctx, newRecord(o.connection, o.env), value, cmd == "approve"))
+	return emit(p.create(ctx, r, value, cmd == "approve"))
 }
 
 func (o commandOptions) checkCredential(ctx context.Context, p *pilot, cmd string, id Identity) error {

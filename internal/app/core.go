@@ -204,12 +204,18 @@ func (p *pilot) create(ctx context.Context, r record, value string, approve bool
 			return Connection{}, err
 		}
 	}
+	return p.persistCredential(r, value, func() error { return p.db.insert(ctx, r, approve) })
+}
+
+// Keep the current record live until the new secret is available. A failed
+// compare-and-swap must only remove the staged, uniquely named credential.
+func (p *pilot) persistCredential(r record, value string, commit func() error) (Connection, error) {
 	if value != "" {
 		if err := p.vault.put(r.ref, value); err != nil {
 			return Connection{}, err
 		}
 	}
-	if err := p.db.insert(ctx, r, approve); err != nil {
+	if err := commit(); err != nil {
 		if value != "" {
 			err = errors.Join(err, p.vault.remove(r.ref))
 		}
@@ -275,14 +281,8 @@ func (p *pilot) rotate(ctx context.Context, id Identity, value string) (Connecti
 	r.Revision = uuid.NewString()
 	if r.Auth == registry.Keychain {
 		r.ref = uuid.NewString()
-		if err = p.vault.put(r.ref, value); err != nil {
-			return Connection{}, err
-		}
 	}
-	if err = p.db.revise(ctx, r, id.Revision, false); err != nil {
-		if r.Auth == registry.Keychain {
-			err = errors.Join(err, p.vault.remove(r.ref))
-		}
+	if _, err = p.persistCredential(r, value, func() error { return p.db.revise(ctx, r, id.Revision, false) }); err != nil {
 		return Connection{}, err
 	}
 	p.evict(id.Name, id.Revision)

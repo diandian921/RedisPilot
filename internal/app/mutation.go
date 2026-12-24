@@ -114,7 +114,7 @@ func (p *pilot) changeAccess(ctx context.Context, d deployment, in AccessChange,
 	if in.Revision != r.Revision {
 		return Connection{}, errConflict
 	}
-	if !d.manage || !d.interactive || ask == nil || (r.ID != d.writeID && r.ID != d.deleteID) {
+	if r.PrivatePlaintext || !d.manage || !d.interactive || ask == nil || (r.ID != d.writeID && r.ID != d.deleteID) {
 		return Connection{}, errDenied
 	}
 	switch in.Access {
