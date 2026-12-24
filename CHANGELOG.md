@@ -1,11 +1,17 @@
 # RedisPilot changelog
 
+## 1.2.6
+
+- Target macOS 15.0 for both Darwin release architectures. Check the deployment target in CI and again in the packaged executables.
+- Test seven scan refusal cases in the CLI, strict CLI and MCP. Require coverage of the standalone check, including a dropped connection during HELLO.
+- Clarify how to switch shared service versions and update the Claude Code protocol test matrix to 2.1.356.
+
 ## 1.2.5
 
 - Reject keyspace scans on Redis Cluster and endpoints that cannot confirm standalone mode through `HELLO 2`. CLI and MCP previously returned a node-local page as complete, even with `scan -strict`. Scans now also fail on Redis versions before 6.0 and on proxies that do not support `HELLO`. Other commands are unaffected.
 - Document the standalone-only scan limit in the Skill. Agents stop enumerating on a rejected scan and report the result as unverified, never as an empty result or a missing key.
 - Extend the optional live model check with existing, missing and unreachable targets in one task.
-- Recognize the original 1.2.4 Skill bundle for update and rollback. A 1.2.5 service retires a running 1.2.4 shared service on upgrade.
+- Recognize the original 1.2.4 Skill bundle for update and rollback. Stop the 1.2.4 shared service before starting 1.2.5. The new version can recover verified state after an unexpected exit.
 
 ## 1.2.4
 
@@ -15,7 +21,7 @@
 ## 1.2.3
 
 - Upgrade go-redis to 9.24.1, the MCP Go SDK to 1.9.1, go-keyring to 0.2.9, toml to 1.6.0 and golang.org/x/sys to 0.51.0. The module now requires Go 1.26. Tool behavior and the Skill are unchanged.
-- A 1.2.3 service retires a running 1.2.2 shared service on upgrade.
+- Stop the 1.2.2 shared service before starting 1.2.3. The new version can recover verified state after an unexpected exit.
 
 ## 1.2.2
 

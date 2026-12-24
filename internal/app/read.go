@@ -110,6 +110,7 @@ func (pc *pageCache) finish(page Page, pos position) Page {
 // A zero cursor on a cluster node only completes that node's keyspace.
 // Check after authorization, on the same pooled connection as SCAN. Never
 // cache a mode by alias or follow other nodes outside the configured endpoint.
+// gate:function standalone-scan
 func requireStandaloneScan(ctx context.Context, conn *redis.Conn) error {
 	hello, err := conn.Hello(ctx, 2, "", "", "").Result()
 	if err != nil {

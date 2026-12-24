@@ -15,6 +15,11 @@ done
 "$py" .verify/release_version.py
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
+if [ "$(go env GOOS)" = darwin ]; then
+  for arch in amd64 arm64; do
+    "$py" -B .verify/macos.py "$arch" "$root/redispilot-$arch"
+  done
+fi
 sh scripts/install.sh "$root/local bin"
 if sh scripts/install.sh "$root/local bin"; then exit 1; fi
 "$root/local bin/redispilot" -dir "$root/state" list

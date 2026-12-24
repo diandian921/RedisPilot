@@ -4,10 +4,23 @@ import tempfile
 import unittest
 
 import quality as q
+from macos import check_commands
 from gate_index import discover
 
 
 class GateTests(unittest.TestCase):
+    def test_macos_deployment_target(self):
+        valid = "Load command 8\n  cmd LC_BUILD_VERSION\n platform 1\n minos 15.0\n sdk 26.5\n"
+        check_commands(valid)
+        check_commands(valid.replace("platform 1", "platform MACOS"))
+        for bad in ("", valid * 2, valid.replace("minos", "other"),
+                    valid.replace("platform 1", "platform 2"),
+                    valid.replace("15.0", "14.0"), valid.replace("15.0", "26.0"),
+                    valid.replace("15.0", "15.0.1"), valid.replace("15.0", "15.0\n minos 26.0"),
+                    valid.replace("LC_BUILD_VERSION", "LC_VERSION_MIN_MACOSX")):
+            with self.subTest(output=bad), self.assertRaises(ValueError):
+                check_commands(bad)
+
     def test_thresholds_are_unrounded(self):
         for minimum in (85, 90, 95):
             with self.subTest(minimum=minimum):

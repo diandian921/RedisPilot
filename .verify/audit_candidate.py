@@ -1,5 +1,6 @@
 """Local checks for integrity, package contents and accidental fixture inclusion."""
 from release_version import VERSION
+import macos
 import hashlib, json, re, subprocess as sp, tarfile, tempfile
 from pathlib import Path
 
@@ -54,6 +55,8 @@ for line in rows:
         os_name,arch=expected[name]
         flags=dict(x.strip().split(None,1)[1].split('=',1) for x in lines
                    if x.strip().startswith('build') and '=' in x)
+        if os_name == "darwin":
+            macos.verify(binary)
         assert flags['GOOS']==os_name and flags['GOARCH']==arch, name
         assert flags['CGO_ENABLED']==('1' if os_name=='darwin' else '0'), name
         assert any(x.split()==['path','github.com/diandian921/RedisPilot'] for x in lines),name

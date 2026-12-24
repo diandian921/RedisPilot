@@ -19,6 +19,10 @@ python3 -B tests/answers_test.py
 
 公开 CI 用临时 GOBIN 验证安装入口。新增静态分析任务覆盖 Staticcheck 及六个目标的 govulncheck。发布工作流复用 CI，在 macOS 构建含钥匙串支持的两个 Mac 包和四个 Linux、Windows 包，再按 Go 构建信息核对目标、cgo 和依赖。分支手动运行仅上传构建产物。匹配版本的 v 标签才可生成 GitHub 草稿，公开发布需人工决定。历史包、个人客户端和钥匙串验收只在隔离的本地环境运行。
 
+## macOS 发行包
+
+从 1.2.6 起，.verify/macos.py 为 amd64 和 arm64 统一设置 macOS 15.0 部署目标。macOS 的公开 CI 构建两个架构，并用 otool 检查 LC_BUILD_VERSION 中的平台和 minos。打包时执行相同检查，归档审计再读取包内可执行文件。缺失、重复、平台错误或版本偏差均阻止通过。SDK 版本可以更高。该目标仅适用于发行包，源码安装取决于用户的工具链。最低系统版本及各架构的实际兼容性仍需实机验证。
+
 ## 公开 CI
 
 在 macOS 和 Linux 执行 PYTHON=python3.12 sh .verify/public.sh。包括格式、模块、vet、Go 竞态、Python 反例、版本一致性及隔离安装检查。GitHub Actions 另有 Windows 原生构建、临时目录 SQLite 和随机凭据读写任务。已配置任务不代表对应平台已实测通过。公开 CI 不需要历史包、用户凭据、客户端或付费模型。
@@ -41,7 +45,7 @@ python3.12 -B .verify/quality.py dist/coverage-$(date +%s)
 ```
 
 - 默认与 keychaintest 两轮 Go 竞态测试的语句覆盖率各至少 85%。同一源码和标签下，将后者与安装、自动共享、Codex 三模式的独立进程计数按代码块取并集，至少 90%。不合并 Linux、Windows、Claude 或其他构建。任何测试跳过、缺少必需场景、计数为空或块位置与语句数不一致都阻断验收。
-- 合并后按文件分别要求 95%。范围包括 session.go、diagnosis/checks.go、config.go、core.go、pools.go、keychain_darwin.go、permissions_unix.go、http.go、server.go、mutation.go、compare.go 和 skill.go，以及 internal 下的 scope.go、limit.go、guard.go 和 expiry.go。Skill 注册和安装、授权、凭据轮换、写前检查、实际写入、连接记录增改删等关键函数也分别要求 95%。按原始语句数比较。精确清单见 .verify/quality.py。metrics.csv 列出分子、分母和阈值，coverage.html 标出未命中代码。
+- 合并后按文件分别要求 95%。范围包括 session.go、diagnosis/checks.go、config.go、core.go、pools.go、keychain_darwin.go、permissions_unix.go、http.go、server.go、mutation.go、compare.go 和 skill.go，以及 internal 下的 scope.go、limit.go、guard.go 和 expiry.go。Skill 注册和安装、授权、凭据轮换、写前检查、实际写入、连接记录增改删等关键函数也分别要求 95%。按原始语句数比较。扫描前的独立实例模式检查也单独要求 95%，并核对七类拒扫场景的 21 项子测试。精确清单见 .verify/gates.json。metrics.csv 列出分子、分母和阈值，coverage.html 标出未命中代码。
 - 校验授权、审批绑定、撤权、并发写入、作用域和 ACL、连接身份、凭据补偿及私有存储时还要求对应测试通过。跨端 Claude 撤权以实际工具拒绝和原值保留为准。语句命中不衡量所有条件组合。
 
 ## 自主加载复验

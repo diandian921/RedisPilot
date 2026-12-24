@@ -35,6 +35,7 @@ func scanNode(t *testing.T, mode *atomic.Value, scans *atomic.Int32) string {
 			go func() {
 				defer c.Close()
 				r := bufio.NewReader(c)
+				initialized := false
 				for {
 					var count int
 					if _, err := fmt.Fscanf(r, "*%d\r\n", &count); err != nil || count < 1 || count > 16 {
@@ -56,7 +57,16 @@ func scanNode(t *testing.T, mode *atomic.Value, scans *atomic.Int32) string {
 					}
 					switch cmd {
 					case "hello":
+						// Complete the client handshake first. Only the explicit
+						// per-page HELLO should encounter the simulated fault.
+						if !initialized {
+							initialized = true
+							io.WriteString(c, "*2\r\n+mode\r\n+standalone\r\n")
+							continue
+						}
 						switch value := mode.Load().(string); value {
+						case "disconnect":
+							return
 						case "denied":
 							io.WriteString(c, "-NOPERM private-marker\r\n")
 						case "unsupported":
@@ -85,6 +95,7 @@ func scanNode(t *testing.T, mode *atomic.Value, scans *atomic.Int32) string {
 	return addr
 }
 
+// gate:test cluster-scan
 func TestClusterScan(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("standalone")
@@ -107,16 +118,6 @@ func TestClusterScan(t *testing.T) {
 	if err := call(t.Context(), s, "scan", next, &Page{}); err == nil || !strings.Contains(err.Error(), "Redis Cluster") {
 		t.Errorf("continued scanning after a mode change: %v", err)
 	}
-	for _, flag := range [][]string{nil, {"-strict", "-pages", "512"}} {
-		args := append([]string{"scan", "-name", "lab", "-prefix", "d:"}, flag...)
-		var stderr bytes.Buffer
-		cmd := process(dir, args...)
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err == nil || len(out) != 0 || !strings.Contains(stderr.String(), "Redis Cluster") {
-			t.Errorf("CLI %v accepted a node-local scan: %q %q %v", flag, out, stderr.String(), err)
-		}
-	}
 	for _, tc := range []struct{ mode, want string }{
 		{"cluster", "Redis Cluster"},
 		{"sentinel", "standalone"},
@@ -124,17 +125,37 @@ func TestClusterScan(t *testing.T) {
 		{"missing", "standalone"},
 		{"denied", "HELLO 2"},
 		{"unsupported", "HELLO 2"},
+		{"disconnect", errDisconnect.Error()},
 	} {
 		mode.Store(tc.mode)
-		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "scan", Arguments: query})
-		check(t, err)
-		if !r.IsError || r.StructuredContent != nil || len(r.Content) != 1 {
-			t.Errorf("MCP returned a page for %s", tc.mode)
-			continue
+		validError := func(msg string) bool {
+			return strings.Contains(msg, tc.want) && !strings.Contains(msg, "private-marker")
 		}
-		msg := r.Content[0].(*mcp.TextContent).Text
-		if !strings.Contains(msg, tc.want) || strings.Contains(msg, "private-marker") {
-			t.Errorf("unexpected mode error: %q", msg)
+		t.Run(tc.mode+"/mcp", func(t *testing.T) {
+			r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "scan", Arguments: query})
+			check(t, err)
+			if !r.IsError || r.StructuredContent != nil || len(r.Content) != 1 {
+				t.Fatalf("MCP returned a page for %s", tc.mode)
+			}
+			msg, ok := r.Content[0].(*mcp.TextContent)
+			if !ok || !validError(msg.Text) {
+				t.Errorf("unexpected mode error: %v", r.Content)
+			}
+		})
+		for _, cli := range []string{"cli", "strict"} {
+			t.Run(tc.mode+"/"+cli, func(t *testing.T) {
+				args := []string{"scan", "-name", "lab", "-prefix", "d:"}
+				if cli == "strict" {
+					args = append(args, "-strict", "-pages", "512")
+				}
+				var stderr bytes.Buffer
+				cmd := process(dir, args...)
+				cmd.Stderr = &stderr
+				out, err := cmd.Output()
+				if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || len(out) != 0 || !validError(stderr.String()) {
+					t.Errorf("unexpected scan response: %q %q %v", out, stderr.String(), err)
+				}
+			})
 		}
 	}
 	if scans.Load() != 1 {

@@ -15,7 +15,7 @@ for target in darwin linux windows; do
   name=redispilot-$version-$target-$arch
   mkdir "$stage/$name"
   if [ "$target" = darwin ]; then
-    CGO_ENABLED=1 GOARCH="$arch" go build -trimpath -o "$stage/$name/$file" .
+    python3 -B .verify/macos.py "$arch" "$stage/$name/$file"
     if [ "$arch" = "$host" ]; then cp "$stage/$name/$file" "bin/$file"; fi
   else
     CGO_ENABLED=0 GOOS="$target" GOARCH="$arch" go build -trimpath -o "$stage/$name/$file" .

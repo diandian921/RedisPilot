@@ -12,6 +12,7 @@ import time
 
 BIN = Path("bin/redispilot").resolve()
 PREVIOUS = {
+    "1.2.5": "440257cbe28d6fcd8e93a1f26aa3adcde68c147cd5deb850eaf5714a67bc8853",
     "1.2.4": "b4500f27ffc95022f84466a9178948b199d52c3dc838b88027d26d853d770e48",
     "1.2.3": "1c6d5c1d8e4196ec8b3c4b30e790503c52bce9d7459be8167e62ce0264a76b7a",
     "1.2.2": "0e0b3b3716fbf80d63c4e8624c6d6e00030d79dee9d10937b2042dd0552ba395",

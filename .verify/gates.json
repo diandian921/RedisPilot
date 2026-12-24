@@ -45,7 +45,8 @@
     "insert",
     "revise",
     "drop",
-    "restrict"
+    "restrict",
+    "standalone-scan"
   ],
   "test": {
     "reload-identity": {},
@@ -185,6 +186,31 @@
     "session-boundaries": {},
     "cache-checks": {},
     "diagnostic-grants": {},
-    "ttl-boundaries": {}
+    "ttl-boundaries": {},
+    "cluster-scan": {
+      "cases": [
+        "cluster/cli",
+        "cluster/strict",
+        "cluster/mcp",
+        "sentinel/cli",
+        "sentinel/strict",
+        "sentinel/mcp",
+        "private-marker/cli",
+        "private-marker/strict",
+        "private-marker/mcp",
+        "missing/cli",
+        "missing/strict",
+        "missing/mcp",
+        "denied/cli",
+        "denied/strict",
+        "denied/mcp",
+        "unsupported/cli",
+        "unsupported/strict",
+        "unsupported/mcp",
+        "disconnect/cli",
+        "disconnect/strict",
+        "disconnect/mcp"
+      ]
+    }
   }
 }
