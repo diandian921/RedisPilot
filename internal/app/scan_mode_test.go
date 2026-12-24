@@ -60,7 +60,10 @@ func scanNode(t *testing.T, mode *atomic.Value, scans *atomic.Int32) string {
 					}
 					switch cmd {
 					case "hello":
-						if strings.HasPrefix(mode.Load().(string), "old/") {
+						if v := mode.Load().(string); v == "old/four" || v == "old/conflict" || v == "old/denied" {
+							io.WriteString(c, "-ERR unknown command 'hello'\r\n")
+							continue
+						} else if strings.HasPrefix(v, "old/") {
 							io.WriteString(c, "-ERR unknown command `hello`, with args beginning with: `2`, \r\n")
 							continue
 						}
@@ -76,6 +79,8 @@ func scanNode(t *testing.T, mode *atomic.Value, scans *atomic.Int32) string {
 							return
 						case "denied":
 							io.WriteString(c, "-NOPERM private-marker\r\n")
+						case "trailing":
+							io.WriteString(c, "-ERR unknown command 'hello' private-marker\r\n")
 						case "unsupported":
 							io.WriteString(c, "-ERR unknown command private-marker\r\n")
 						case "missing":
@@ -177,6 +182,7 @@ func TestClusterScan(t *testing.T) {
 		{"missing", "standalone"},
 		{"denied", "HELLO 2"},
 		{"unsupported", "HELLO 2"},
+		{"trailing", "HELLO 2"},
 		{"disconnect", errDisconnect.Error()},
 	} {
 		mode.Store(tc.mode)

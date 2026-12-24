@@ -20,7 +20,9 @@ func unknownHello(err error) bool {
 		return false
 	}
 	msg := strings.TrimSpace(serverErr.Error())
-	return strings.EqualFold(msg, "ERR unknown command `hello`, with args beginning with: `2`,") ||
+	// Some Redis 4 endpoints omit the argument list entirely.
+	return strings.EqualFold(msg, "ERR unknown command 'hello'") ||
+		strings.EqualFold(msg, "ERR unknown command `hello`, with args beginning with: `2`,") ||
 		strings.EqualFold(msg, "ERR unknown command 'hello', with args beginning with: '2',")
 }
 
