@@ -11,7 +11,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/sys v0.51.0
-	golang.org/x/term v0.44.0
+	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.54.0
 )
 
